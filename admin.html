@@ -21,7 +21,7 @@ input,select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--l
 </div>
 <div id="appView" class="app-shell hidden">
  <aside class="sidebar" id="sidebar">
-  <div class="logo"><div class="logo-mark">H</div><div><div class="logo-name">Helmet Gallery</div><div class="logo-sub">Router Admin</div></div></div>
+  <div class="logo"><div class="logo-mark" aria-label="Helmet Gallery logo"><svg viewBox="0 0 64 64" width="29" height="29" role="img" aria-hidden="true"><path d="M9 34c0-14 10-25 24-25 13 0 23 10 23 23v7H43l-5-8H25l-5 8H9z" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/><path d="M10 41h12l5-8h12l5 8h12M18 48h28" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><path d="M27 18h10" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg></div><div><div class="logo-name">Helmet Gallery</div><div class="logo-sub">Router Admin</div></div></div>
   <div class="nav-label">MAIN MENU</div>
   <nav class="side-nav" id="tabs">
    <button class="nav-btn active" data-tab="overview"><span class="ico">▦</span>Overview</button>
@@ -32,6 +32,7 @@ input,select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--l
    <button class="nav-btn" data-tab="insights"><span class="ico">▥</span>Insights</button>
    <button class="nav-btn" data-tab="internet"><span class="ico">◎</span>Internet</button>
    <button class="nav-btn" data-tab="wireless"><span class="ico">◉</span>Wireless</button>
+   <button class="nav-btn" data-tab="messages"><span class="ico">✉</span>Messages</button>
    <button class="nav-btn" data-tab="payments"><span class="ico">৳</span>Payments</button>
    <button class="nav-btn" data-tab="customers"><span class="ico">♧</span>Customers</button>
    <button class="nav-btn" data-tab="router"><span class="ico">⌘</span>Router</button>
@@ -46,7 +47,7 @@ input,select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--l
  <div class="main-area">
   <header class="topbar">
    <div class="top-left"><button class="menu-btn secondary" id="menuBtn" aria-label="Menu">☰</button><div><div class="page-title" id="pageTitle">Overview</div><div class="sub">Helmet Gallery · Router admin</div></div></div>
-   <div class="top-actions"><button class="secondary" id="refreshBtn"><span class="refresh-text">Refresh</span> ↻</button><div class="avatar">HG</div><button class="danger" id="logoutBtn">Logout</button></div>
+   <div class="top-actions"><button class="secondary" id="refreshBtn"><span class="refresh-text">Refresh</span> ↻</button><button class="danger" id="logoutBtn">Logout</button></div>
   </header>
   <main class="content">
    <div id="globalMsg" class="notice hidden"></div>
@@ -70,6 +71,7 @@ input,select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--l
      <button class="quick-action" data-goto="packages"><b>⬡</b>Packages</button>
     </div>
    </section>
+   <section id="messages" class="tabPane hidden"><div class="section-head"><h2>Messages</h2><button class="secondary" id="refreshMessagesBtn">Refresh</button></div><p class="sub">Portal থেকে আসা গ্রাহকের মেসেজ এবং Admin-এর উত্তর। Telegram reply-ও এখানে দেখা যাবে।</p><div id="messageList" class="list"><div class="empty">মেসেজ লোড হচ্ছে…</div></div><div class="panel-card" style="margin-top:14px"><h3>গ্রাহককে উত্তর</h3><form id="adminReplyForm"><label>Device ID</label><input id="replyDeviceId" required placeholder="মেসেজ থেকে Device ID নির্বাচন করুন"><label>উত্তর</label><input id="replyText" required maxlength="2000" placeholder="আপনার উত্তর লিখুন"><button>উত্তর পাঠান</button></form></div></section>
    <section id="payments" class="tabPane hidden"><div class="section-head"><h2>Payment Requests</h2><span class="sub">Approve করলে voucher তৈরি হবে</span></div><div id="paymentList" class="list"></div></section>
    <section id="packages" class="tabPane hidden"><div class="section-head"><h2>Packages</h2><button id="addPackageBtn">+ নতুন প্যাকেজ</button></div><div id="packageList" class="list"></div>
     <div id="packageForm" class="panel-card hidden" style="margin-top:14px"><h3>নতুন প্যাকেজ</h3><form id="newPackageForm"><div class="grid2"><div><label>ID (যেমন 7d)</label><input id="pkgId" required pattern="[A-Za-z0-9_-]{1,20}"></div><div><label>নাম</label><input id="pkgName" required></div><div><label>মিনিট</label><input id="pkgMinutes" type="number" min="1" required></div><div><label>মূল্য (৳)</label><input id="pkgPrice" type="number" min="0" required></div></div><div class="actions"><button>সংরক্ষণ</button><button type="button" class="secondary" id="cancelPackageBtn">বাতিল</button></div></form></div>
@@ -92,7 +94,7 @@ input,select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--l
 </div>
 <script>
 const $=id=>document.getElementById(id);
-let data={payments:[],packages:[],vouchers:[],customers:[]};
+let data={payments:[],packages:[],vouchers:[],customers:[]}; let messageRows=[];
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function money(v){return '৳'+Number(v||0).toLocaleString('en-BD')}
 function date(v){return v?new Date(v).toLocaleString('bn-BD'):'—'}
@@ -100,7 +102,7 @@ function msg(t){$('globalMsg').textContent=t;$('globalMsg').classList.remove('hi
 async function api(path,opts={}){const r=await fetch(path,{credentials:'same-origin',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});let j={};try{j=await r.json()}catch{}if(r.status===401){showLogin();throw Error('সেশন শেষ হয়েছে, আবার লগইন করুন')}if(!r.ok||j.success===false)throw Error(j.message||'অনুরোধ সফল হয়নি');return j}
 function showLogin(){$('appView').classList.add('hidden');$('loginView').classList.remove('hidden')}
 function showApp(){$('loginView').classList.add('hidden');$('appView').classList.remove('hidden');openTab('overview')}
-async function checkSession(){try{const s=await api('/api/admin/session');if(s.authenticated){showApp();await loadData();await loadSystemStatus()}else showLogin()}catch{showLogin()}}
+async function checkSession(){try{const s=await api('/api/admin/session');if(s.authenticated){showApp();await loadData();await loadSystemStatus();await loadMessages()}else showLogin()}catch{showLogin()}}
 async function loadData(){try{const d=await api('/api/admin/all-data');data=d;$('sPending').textContent=d.stats.pending;$('sIncome').textContent=money(d.stats.monthlyIncome);$('sApproved').textContent=d.stats.approved;$('sCustomers').textContent=d.stats.totalCustomers;renderAll()}catch(e){msg(e.message)}}
 function renderAll(){renderPayments();renderPackages();renderVouchers();renderCustomers();renderClients();$('voucherPackage').innerHTML=data.packages.filter(p=>p.is_active).map(p=>`<option value="${esc(p.id)}">${esc(p.name)} — ${money(p.price)}</option>`).join('')}
 function statusPill(s){let cls=s==='APPROVED'||s==='ACTIVE'?'good':s==='REJECTED'||s==='EXPIRED'?'bad':'wait';return `<span class="pill ${cls}">${esc(s||'UNKNOWN')}</span>`}
@@ -110,6 +112,10 @@ function renderVouchers(){const el=$('voucherList');el.innerHTML=data.vouchers.m
 function renderCustomers(){const q=$('customerSearch').value.toLowerCase();const rows=data.customers.filter(c=>[c.name,c.phone,c.deviceId,c.customerId].some(x=>String(x||'').toLowerCase().includes(q)));$('customerList').innerHTML=rows.map(c=>`<article class="item"><div><strong>${esc(c.name||'নাম নেই')}</strong><div class="meta">মোবাইল: ${esc(c.phone||'—')} · ${esc(c.deviceModel||'')}</div><div class="meta">Device: ${esc(c.deviceId)} · ${date(c.createdAt)}</div></div></article>`).join('')||'<div class="empty">কাস্টমার পাওয়া যায়নি</div>'}
 function renderClients(){const q=$('clientSearch').value.toLowerCase();const rows=data.customers.filter(c=>[c.name,c.phone,c.deviceId,c.deviceModel].some(x=>String(x||'').toLowerCase().includes(q)));$('clientList').innerHTML=rows.map(c=>`<article class="item"><div><strong>${esc(c.deviceModel||'Registered device')}</strong><div class="meta">${esc(c.name||'নাম নেই')} · ${esc(c.phone||'—')}</div><div class="meta">Device ID: ${esc(c.deviceId)}</div><div class="meta">রেজিস্ট্রেশন: ${date(c.createdAt)}</div></div><span class="pill wait">Live status অজানা</span></article>`).join('')||'<div class="empty">নিবন্ধিত ডিভাইস পাওয়া যায়নি</div>'}
 async function loadSystemStatus(){try{const s=await api('/api/admin/system/status');const rows=[['Server',s.server],['Database',s.database],['Telegram',s.telegram],['Router',s.router],['Node.js',s.node]];$('systemStatus').innerHTML=rows.map(([k,v])=>`<article class="item"><strong>${esc(k)}</strong><span class="pill ${v==='ONLINE'||v==='CONFIGURED'?'good':v==='NOT_CONFIGURED'||v==='NOT_CONNECTED'?'wait':'bad'}">${esc(v)}</span></article>`).join('')}catch(e){$('systemStatus').innerHTML=`<div class="notice">${esc(e.message)}</div>`}}
+async function loadMessages(){const el=$('messageList');if(!el)return;el.innerHTML='<div class="empty">মেসেজ লোড হচ্ছে…</div>';try{const r=await api('/api/admin/messages');messageRows=r.messages||[];if(!messageRows.length){el.innerHTML='<div class="empty">এখনো কোনো মেসেজ নেই</div>';return}el.innerHTML=messageRows.map(m=>`<article class="item"><div style="min-width:0;flex:1"><div class="row"><strong>${esc(m.customerName||'গ্রাহক')} · ${esc(m.sender)}</strong><span class="pill ${m.sender==='ADMIN'?'good':'wait'}">${esc(m.sender)}</span></div><div class="meta">Device ID: ${esc(m.deviceId)} · ${esc(m.customerPhone||'—')}</div><div style="margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere">${esc(m.message)}</div><div class="meta">${date(m.createdAt)}</div></div><button class="secondary" data-reply-device="${esc(m.deviceId)}">উত্তর দিন</button></article>`).join('')}catch(e){el.innerHTML=`<div class="notice">${esc(e.message)}</div>`}}
+$('refreshMessagesBtn')?.addEventListener('click',loadMessages);
+$('messageList')?.addEventListener('click',e=>{const b=e.target.closest('[data-reply-device]');if(!b)return;$('replyDeviceId').value=b.dataset.replyDevice;$('replyText').focus()});
+$('adminReplyForm')?.addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{await api('/api/admin/messages/reply',{method:'POST',body:JSON.stringify({deviceId:$('replyDeviceId').value.trim(),message:$('replyText').value.trim()})});$('replyText').value='';msg('উত্তর পাঠানো হয়েছে');await loadMessages()}catch(err){msg(err.message)}finally{b.disabled=false}});
 $('togglePassword').addEventListener('click',()=>{const input=$('password');const visible=input.type==='password';input.type=visible?'text':'password';$('togglePassword').textContent=visible?'লুকান':'দেখান';$('togglePassword').setAttribute('aria-label',visible?'পাসওয়ার্ড লুকান':'পাসওয়ার্ড দেখান');$('togglePassword').setAttribute('aria-pressed',visible?'true':'false')});
 let loginCountdown=null;
 function startLoginCountdown(ms){
@@ -135,16 +141,16 @@ $('loginForm').addEventListener('submit',async e=>{
     const result=await r.json().catch(()=>({}));
     if(r.status===429&&result.retryAfterMs){startLoginCountdown(result.retryAfterMs);return}
     if(!r.ok||result.success===false)throw Error(result.message||'লগইন সফল হয়নি');
-    showApp();await loadData();await loadSystemStatus();
+    showApp();await loadData();await loadSystemStatus();await loadMessages();
   }catch(err){$('loginMsg').textContent=err.message;$('loginMsg').classList.remove('hidden')}
 });
 $('logoutBtn').onclick=async()=>{try{await api('/api/admin/logout',{method:'POST',body:'{}'})}catch{}document.body.classList.remove('drawer-open');showLogin()};
 $('refreshBtn').onclick=async()=>{await loadData();await loadSystemStatus()};
 function openTab(tab){
- const pane=$(tab);if(!pane)return;
+ const pane=$(tab);if(!pane)return; if(tab==='messages')loadMessages();
  document.querySelectorAll('.tabPane').forEach(x=>x.classList.toggle('hidden',x.id!==tab));
  document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));
- const names={overview:'Overview',clients:'Clients',vouchers:'Vouchers',allowed:'Allowed Devices',packages:'Packages',insights:'Insights',internet:'Internet',wireless:'Wireless',payments:'Payments',customers:'Customers',router:'Router',settings:'Settings'};
+ const names={overview:'Overview',messages:'Messages',clients:'Clients',vouchers:'Vouchers',allowed:'Allowed Devices',packages:'Packages',insights:'Insights',internet:'Internet',wireless:'Wireless',payments:'Payments',customers:'Customers',router:'Router',settings:'Settings'};
  $('pageTitle').textContent=names[tab]||'Overview';
  document.body.classList.remove('drawer-open');
 }

@@ -361,7 +361,7 @@ const server = http.createServer(async (req, res) => {
       const attempt = loginAttempts.get(ip) || { count: 0, lockLevel: 0, until: 0 };
       if (attempt.until > Date.now()) {
         const remaining = Math.max(1, Math.ceil((attempt.until - Date.now()) / 60000));
-        return json(res, 429, { success: false, retryAfterMs: attempt.until - Date.now(), message: `লগইন সাময়িক বন্ধ আছে। ${remaining} মিনিট পরে আবার চেষ্টা করুন।` });
+        return json(res, 429, { success: false, message: `লগইন সাময়িক বন্ধ আছে। ${remaining} মিনিট পরে আবার চেষ্টা করুন।` });
       }
       if (attempt.until && attempt.until <= Date.now()) attempt.until = 0;
       const body = await readBody(req, 10 * 1024);
@@ -374,7 +374,7 @@ const server = http.createServer(async (req, res) => {
           attempt.count = 0;
           attempt.until = Date.now() + lockMs;
           loginAttempts.set(ip, attempt);
-          return json(res, 429, { success: false, retryAfterMs: lockMs, message: lockMs === 2 * 60 * 1000
+          return json(res, 429, { success: false, message: lockMs === 2 * 60 * 1000
             ? 'পরপর ৩ বার ভুল হয়েছে। নিরাপত্তার জন্য ২ মিনিট লগইন বন্ধ থাকবে।'
             : 'আবার পরপর ৩ বার ভুল হয়েছে। নিরাপত্তার জন্য ১০ মিনিট লগইন বন্ধ থাকবে।' });
         }
@@ -507,6 +507,7 @@ const server = http.createServer(async (req, res) => {
         }).eq('id', voucher.id).eq('status', 'ACTIVE').is('activated_at', null).select().maybeSingle();
         if (update.error) throw update.error;
         if (!update.data) return json(res, 409, { success: false, message: 'ভাউচারটি একই সময়ে অন্য অনুরোধে সক্রিয় হয়েছে। আবার যাচাই করুন।' });
+        await sendTelegramMessage(`🌐 <b>ভাউচার সফলভাবে সক্রিয়</b>\n👤 ${escapeHtml(customer.data.name)} (${escapeHtml(customer.data.mobile)})\n📱 Device: <code>${escapeHtml(deviceId)}</code>\n🎟️ Voucher: <code>${escapeHtml(code)}</code>\n⏱️ ${Number(voucher.minutes)} মিনিট`);
         return json(res, 200, { success: true, requiresRegistration: false, customer: formatCustomer(customer.data), voucher: formatVoucher(update.data) });
       }
       return json(res, 200, { success: true, requiresRegistration: false, customer: formatCustomer(customer.data), voucher: formatVoucher(voucher) });
@@ -570,6 +571,29 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/api/admin/')) {
       if (!requireAdmin(req, res)) return;
       if (req.method === 'GET' && p === '/api/admin/all-data') return json(res, 200, await adminAllData());
+      if (req.method === 'GET' && p === '/api/admin/messages') {
+        const result = await supabase.from('chat_messages').select('*').order('created_at', { ascending: false }).limit(250);
+        if (result.error) throw result.error;
+        const rows = result.data || [];
+        const ids = [...new Set(rows.map(x => x.device_id).filter(Boolean))];
+        let customers = [];
+        if (ids.length) {
+          const c = await supabase.from('customers').select('device_id,name,mobile').in('device_id', ids);
+          if (c.error) throw c.error;
+          customers = c.data || [];
+        }
+        const byDevice = new Map(customers.map(c => [c.device_id,c]));
+        return json(res, 200, { success: true, messages: rows.map(m => ({ id:m.id, deviceId:m.device_id, sender:m.sender, message:m.message, createdAt:m.created_at, customerName:byDevice.get(m.device_id)?.name || null, customerPhone:byDevice.get(m.device_id)?.mobile || null })) });
+      }
+      if (req.method === 'POST' && p === '/api/admin/messages/reply') {
+        const body = await readBody(req);
+        const deviceId = String(body.deviceId || '').trim();
+        const message = String(body.message || '').trim().slice(0,2000);
+        if (!deviceId || !message) return json(res,400,{success:false,message:'Device ID ও উত্তর লিখুন'});
+        const saved = await supabase.from('chat_messages').insert({device_id:deviceId,sender:'ADMIN',message}).select().single();
+        if (saved.error) throw saved.error;
+        return json(res,201,{success:true,message:'উত্তর পোর্টালে পাঠানো হয়েছে'});
+      }
 
       if (req.method === 'POST' && p === '/api/admin/payment-action') {
         const body = await readBody(req);
