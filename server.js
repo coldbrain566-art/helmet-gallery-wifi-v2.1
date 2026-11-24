@@ -358,15 +358,29 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/admin/login') {
       if (!requireSameOrigin(req)) return json(res, 403, { success: false, message: 'Invalid request origin' });
       const ip = req.socket.remoteAddress || 'unknown';
-      const attempt = loginAttempts.get(ip) || { count: 0, until: 0 };
-      if (attempt.until > Date.now()) return json(res, 429, { success: false, message: 'অনেকবার চেষ্টা হয়েছে। কিছুক্ষণ পরে চেষ্টা করুন।' });
+      const attempt = loginAttempts.get(ip) || { count: 0, lockLevel: 0, until: 0 };
+      if (attempt.until > Date.now()) {
+        const remaining = Math.max(1, Math.ceil((attempt.until - Date.now()) / 60000));
+        return json(res, 429, { success: false, retryAfterMs: attempt.until - Date.now(), message: `লগইন সাময়িক বন্ধ আছে। ${remaining} মিনিট পরে আবার চেষ্টা করুন।` });
+      }
+      if (attempt.until && attempt.until <= Date.now()) attempt.until = 0;
       const body = await readBody(req, 10 * 1024);
       const valid = safeEqual(body.username || '', ADMIN_USERNAME) && safeEqual(body.password || '', ADMIN_PASSWORD);
       if (!valid) {
         attempt.count += 1;
-        if (attempt.count >= 5) { attempt.count = 0; attempt.until = Date.now() + 10 * 60 * 1000; }
+        if (attempt.count >= 3) {
+          const lockMs = attempt.lockLevel === 0 ? 2 * 60 * 1000 : 10 * 60 * 1000;
+          attempt.lockLevel = 1;
+          attempt.count = 0;
+          attempt.until = Date.now() + lockMs;
+          loginAttempts.set(ip, attempt);
+          return json(res, 429, { success: false, retryAfterMs: lockMs, message: lockMs === 2 * 60 * 1000
+            ? 'পরপর ৩ বার ভুল হয়েছে। নিরাপত্তার জন্য ২ মিনিট লগইন বন্ধ থাকবে।'
+            : 'আবার পরপর ৩ বার ভুল হয়েছে। নিরাপত্তার জন্য ১০ মিনিট লগইন বন্ধ থাকবে।' });
+        }
         loginAttempts.set(ip, attempt);
-        return json(res, 401, { success: false, message: 'Username অথবা Password সঠিক নয়' });
+        const left = 3 - attempt.count;
+        return json(res, 401, { success: false, message: `Username অথবা Password সঠিক নয়। আরও ${left} বার ভুল হলে ${attempt.lockLevel === 0 ? '২' : '১০'} মিনিটের জন্য লগইন বন্ধ হবে।` });
       }
       loginAttempts.delete(ip);
       const token = crypto.randomBytes(32).toString('hex');

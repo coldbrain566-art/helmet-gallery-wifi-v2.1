@@ -12,13 +12,13 @@ button,input,select{font:inherit}button{border:0;border-radius:10px;padding:10px
 .tabs{display:flex;gap:7px;overflow:auto;padding:4px 0 12px}.tabs button{white-space:nowrap;background:var(--panel2);color:var(--muted)}.tabs button.active{background:var(--accent);color:#092019}
 .row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.list{display:grid;gap:9px}.item{background:var(--panel2);border:1px solid var(--line);padding:13px;border-radius:12px;display:flex;justify-content:space-between;gap:12px;align-items:center}.item .meta{color:var(--muted);font-size:13px;overflow-wrap:anywhere}.actions{display:flex;gap:7px;flex-wrap:wrap}.pill{font-size:12px;padding:4px 8px;border-radius:20px;background:#294353;color:#cfe4ee}.pill.good{background:#174b40;color:#9af0d6}.pill.bad{background:#512b32;color:#ffb4b4}.pill.wait{background:#514425;color:#ffe0a0}
 input,select{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:#0e1922;color:var(--txt);margin:6px 0 12px}
-label{font-size:13px;color:var(--muted)}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.empty{color:var(--muted);padding:25px;text-align:center}.hidden{display:none!important}.notice{padding:10px 12px;border-radius:10px;background:#253746;color:#cde0ea;margin:10px 0}.login{max-width:390px;margin:10vh auto}.login h2{margin-top:0}.small{font-size:12px;color:var(--muted)}
+label{font-size:13px;color:var(--muted)}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.empty{color:var(--muted);padding:25px;text-align:center}.hidden{display:none!important}.notice{padding:10px 12px;border-radius:10px;background:#253746;color:#cde0ea;margin:10px 0}.login{max-width:350px;margin:9vh auto;padding:12px}.login .card{padding:20px}.login h2{margin-top:0}.login input{height:42px;padding:9px 11px;font-size:14px;margin:5px 0 10px}.login button{height:42px;font-size:15px}.login .notice{font-size:13px;line-height:1.5;padding:9px 11px}.password-wrap{display:flex;gap:7px;align-items:center}.password-wrap input{flex:1;min-width:0;margin:5px 0 10px}.password-toggle{height:42px;padding:0 12px;font-size:13px;white-space:nowrap;margin:5px 0 10px}.small{font-size:12px;color:var(--muted)}
 @media(max-width:650px){.wrap{padding:12px}.stats{grid-template-columns:repeat(2,1fr)}.top{align-items:flex-start}.brand{font-size:18px}.item{align-items:flex-start;flex-direction:column}.grid2{grid-template-columns:1fr}}
 </style></head>
 <body>
 <div id="loginView" class="wrap login">
  <div class="card"><div class="brand">Helmet Gallery</div><p class="sub">Admin Panel — নিরাপদ লগইন</p>
- <form id="loginForm"><label>Username</label><input id="username" autocomplete="username" required><label>Password</label><input id="password" type="password" autocomplete="current-password" required><button style="width:100%">লগইন</button></form><div id="loginMsg" class="notice hidden"></div></div>
+ <form id="loginForm"><label>Username</label><input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Admin username" required><label>Password</label><div class="password-wrap"><input id="password" type="password" autocomplete="current-password" placeholder="Admin password" required><button type="button" class="password-toggle secondary" id="togglePassword" aria-label="পাসওয়ার্ড দেখান" aria-pressed="false">দেখান</button></div><button style="width:100%">লগইন</button></form><div id="loginMsg" class="notice hidden"></div></div>
 </div>
 <div id="appView" class="wrap hidden">
  <header class="top"><div><div class="brand">Helmet Gallery Admin</div><div class="sub">Dashboard & Management</div></div><div class="actions"><button class="secondary" id="refreshBtn">রিফ্রেশ</button><button class="danger" id="logoutBtn">লগআউট</button></div></header>
@@ -65,7 +65,34 @@ function renderVouchers(){const el=$('voucherList');el.innerHTML=data.vouchers.m
 function renderCustomers(){const q=$('customerSearch').value.toLowerCase();const rows=data.customers.filter(c=>[c.name,c.phone,c.deviceId,c.customerId].some(x=>String(x||'').toLowerCase().includes(q)));$('customerList').innerHTML=rows.map(c=>`<article class="item"><div><strong>${esc(c.name||'নাম নেই')}</strong><div class="meta">মোবাইল: ${esc(c.phone||'—')} · ${esc(c.deviceModel||'')}</div><div class="meta">Device: ${esc(c.deviceId)} · ${date(c.createdAt)}</div></div></article>`).join('')||'<div class="empty">কাস্টমার পাওয়া যায়নি</div>'}
 function renderClients(){const q=$('clientSearch').value.toLowerCase();const rows=data.customers.filter(c=>[c.name,c.phone,c.deviceId,c.deviceModel].some(x=>String(x||'').toLowerCase().includes(q)));$('clientList').innerHTML=rows.map(c=>`<article class="item"><div><strong>${esc(c.deviceModel||'Registered device')}</strong><div class="meta">${esc(c.name||'নাম নেই')} · ${esc(c.phone||'—')}</div><div class="meta">Device ID: ${esc(c.deviceId)}</div><div class="meta">রেজিস্ট্রেশন: ${date(c.createdAt)}</div></div><span class="pill wait">Live status অজানা</span></article>`).join('')||'<div class="empty">নিবন্ধিত ডিভাইস পাওয়া যায়নি</div>'}
 async function loadSystemStatus(){try{const s=await api('/api/admin/system/status');const rows=[['Server',s.server],['Database',s.database],['Telegram',s.telegram],['Router',s.router],['Node.js',s.node]];$('systemStatus').innerHTML=rows.map(([k,v])=>`<article class="item"><strong>${esc(k)}</strong><span class="pill ${v==='ONLINE'||v==='CONFIGURED'?'good':v==='NOT_CONFIGURED'||v==='NOT_CONNECTED'?'wait':'bad'}">${esc(v)}</span></article>`).join('')}catch(e){$('systemStatus').innerHTML=`<div class="notice">${esc(e.message)}</div>`}}
-$('loginForm').addEventListener('submit',async e=>{e.preventDefault();$('loginMsg').classList.add('hidden');try{await api('/api/admin/login',{method:'POST',body:JSON.stringify({username:$('username').value,password:$('password').value})});showApp();await loadData();await loadSystemStatus()}catch(err){$('loginMsg').textContent=err.message;$('loginMsg').classList.remove('hidden')}});
+$('togglePassword').addEventListener('click',()=>{const input=$('password');const visible=input.type==='password';input.type=visible?'text':'password';$('togglePassword').textContent=visible?'লুকান':'দেখান';$('togglePassword').setAttribute('aria-label',visible?'পাসওয়ার্ড লুকান':'পাসওয়ার্ড দেখান');$('togglePassword').setAttribute('aria-pressed',visible?'true':'false')});
+let loginCountdown=null;
+function startLoginCountdown(ms){
+  if(loginCountdown)clearInterval(loginCountdown);
+  const btn=$('loginForm').querySelector('button[type="submit"]');
+  const until=Date.now()+ms;
+  const tick=()=>{
+    const left=Math.max(0,until-Date.now());
+    if(left<=0){clearInterval(loginCountdown);loginCountdown=null;btn.disabled=false;btn.textContent='লগইন';$('loginMsg').textContent='এখন আবার লগইন করতে পারবেন।';return}
+    const total=Math.ceil(left/1000),m=Math.floor(total/60),sec=total%60;
+    btn.disabled=true;btn.textContent=`অপেক্ষা করুন ${m}:${String(sec).padStart(2,'0')}`;
+    $('loginMsg').textContent=`নিরাপত্তার জন্য লগইন বন্ধ আছে। আবার চেষ্টা করতে বাকি ${m}:${String(sec).padStart(2,'0')}`;
+    $('loginMsg').classList.remove('hidden');
+  };
+  tick();loginCountdown=setInterval(tick,250);
+}
+$('loginForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(loginCountdown)return;
+  $('loginMsg').classList.add('hidden');
+  try{
+    const r=await fetch('/api/admin/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:$('username').value,password:$('password').value})});
+    const result=await r.json().catch(()=>({}));
+    if(r.status===429&&result.retryAfterMs){startLoginCountdown(result.retryAfterMs);return}
+    if(!r.ok||result.success===false)throw Error(result.message||'লগইন সফল হয়নি');
+    showApp();await loadData();await loadSystemStatus();
+  }catch(err){$('loginMsg').textContent=err.message;$('loginMsg').classList.remove('hidden')}
+});
 $('logoutBtn').onclick=async()=>{try{await api('/api/admin/logout',{method:'POST',body:'{}'})}catch{}showLogin()};
 $('refreshBtn').onclick=async()=>{await loadData();await loadSystemStatus()};
 $('tabs').onclick=e=>{const b=e.target.closest('button[data-tab]');if(!b)return;document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.tabPane').forEach(x=>x.classList.toggle('hidden',x.id!==b.dataset.tab))};
