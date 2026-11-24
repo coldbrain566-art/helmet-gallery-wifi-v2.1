@@ -70,6 +70,34 @@ body{margin:0;min-height:100vh;color:var(--text);font-family:Arial,"Noto Sans Be
 .hidden{display:none!important}
 .footer{margin-top:28px;text-align:center;color:#718492;font-size:12px}
 @media(max-width:430px){.container{padding:16px 10px 35px}.card{padding:17px;border-radius:21px}.package-price{font-size:19px}.payment-number{font-size:23px}.logo{width:220px;max-width:82%}}
+
+/* Compact animated brand header */
+.header{padding:0 0 12px}
+.logo{
+  width:min(310px,88vw);
+  height:150px;
+  object-fit:cover;
+  object-position:center;
+  display:block;
+  margin:0 auto -8px;
+  transform-style:preserve-3d;
+  transform-origin:center center;
+  filter:drop-shadow(0 12px 18px rgba(0,0,0,.28));
+  animation:helmetLogo3D 5s ease-in-out infinite;
+  will-change:transform;
+}
+@keyframes helmetLogo3D{
+  0%,100%{transform:perspective(850px) rotateY(-7deg) rotateX(2deg) translateY(0) scale(1.02)}
+  50%{transform:perspective(850px) rotateY(7deg) rotateX(-2deg) translateY(-7px) scale(1.06)}
+}
+@media(max-width:430px){
+  .logo{width:min(300px,88vw);height:142px;margin-bottom:-8px}
+  .header{padding-bottom:10px}
+}
+@media(prefers-reduced-motion:reduce){
+  .logo{animation:none}
+}
+
 </style>
 </head>
 <body>
@@ -134,7 +162,7 @@ body{margin:0;min-height:100vh;color:var(--text);font-family:Arial,"Noto Sans Be
 
 <section class="card section">
 <div class="payment-box">
-<div class="payment-heading">💳 পেমেন্ট অপশন সমূহ</div>
+<div class="payment-heading">💳 পেমেন্ট অপশন সমূহঃ</div>
 <div class="payment-number">☎️ ০১৯ ৭৭ ৮০ ১০ ১০</div>
 <div class="bkash-only">💰 শুধুমাত্র বিকাশ পার্সোনাল থেকে পেমেন্ট করুন</div>
 </div>
