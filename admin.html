@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Helmet Gallery — Admin</title>
+<style>
+:root{--bg:#0c141c;--panel:#14212c;--panel2:#1a2a37;--line:#263b4b;--txt:#edf4f8;--muted:#9bb0bf;--accent:#42c5a5;--red:#ef7272;--yellow:#e7bd61}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px system-ui,-apple-system,"Noto Sans Bengali",sans-serif}
+button,input,select{font:inherit}button{border:0;border-radius:10px;padding:10px 14px;background:var(--accent);color:#092019;font-weight:700;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.secondary{background:#263b4b;color:var(--txt)}.danger{background:#6b3037;color:#fff}
+.wrap{max-width:1100px;margin:auto;padding:18px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}.brand{font-size:20px;font-weight:800}.sub{color:var(--muted);font-size:13px}.card{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:16px;margin-bottom:14px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.stat strong{display:block;font-size:25px;margin-top:5px}.stat span{color:var(--muted);font-size:13px}
+.tabs{display:flex;gap:7px;overflow:auto;padding:4px 0 12px}.tabs button{white-space:nowrap;background:var(--panel2);color:var(--muted)}.tabs button.active{background:var(--accent);color:#092019}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.list{display:grid;gap:9px}.item{background:var(--panel2);border:1px solid var(--line);padding:13px;border-radius:12px;display:flex;justify-content:space-between;gap:12px;align-items:center}.item .meta{color:var(--muted);font-size:13px;overflow-wrap:anywhere}.actions{display:flex;gap:7px;flex-wrap:wrap}.pill{font-size:12px;padding:4px 8px;border-radius:20px;background:#294353;color:#cfe4ee}.pill.good{background:#174b40;color:#9af0d6}.pill.bad{background:#512b32;color:#ffb4b4}.pill.wait{background:#514425;color:#ffe0a0}
+input,select{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:#0e1922;color:var(--txt);margin:6px 0 12px}
+label{font-size:13px;color:var(--muted)}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.empty{color:var(--muted);padding:25px;text-align:center}.hidden{display:none!important}.notice{padding:10px 12px;border-radius:10px;background:#253746;color:#cde0ea;margin:10px 0}.login{max-width:390px;margin:10vh auto}.login h2{margin-top:0}.small{font-size:12px;color:var(--muted)}
+@media(max-width:650px){.wrap{padding:12px}.stats{grid-template-columns:repeat(2,1fr)}.top{align-items:flex-start}.brand{font-size:18px}.item{align-items:flex-start;flex-direction:column}.grid2{grid-template-columns:1fr}}
+</style></head>
+<body>
+<div id="loginView" class="wrap login">
+ <div class="card"><div class="brand">Helmet Gallery</div><p class="sub">Admin Panel — নিরাপদ লগইন</p>
+ <form id="loginForm"><label>Username</label><input id="username" autocomplete="username" required><label>Password</label><input id="password" type="password" autocomplete="current-password" required><button style="width:100%">লগইন</button></form><div id="loginMsg" class="notice hidden"></div></div>
+</div>
+<div id="appView" class="wrap hidden">
+ <header class="top"><div><div class="brand">Helmet Gallery Admin</div><div class="sub">Dashboard & Management</div></div><div class="actions"><button class="secondary" id="refreshBtn">রিফ্রেশ</button><button class="danger" id="logoutBtn">লগআউট</button></div></header>
+ <div id="globalMsg" class="notice hidden"></div>
+ <section class="stats">
+  <div class="card stat"><span>Pending Payments</span><strong id="sPending">—</strong></div>
+  <div class="card stat"><span>এই মাসের আয়</span><strong id="sIncome">—</strong></div>
+  <div class="card stat"><span>Approved</span><strong id="sApproved">—</strong></div>
+  <div class="card stat"><span>Customers</span><strong id="sCustomers">—</strong></div>
+ </section>
+ <nav class="tabs" id="tabs">
+  <button class="active" data-tab="payments">পেমেন্ট</button><button data-tab="packages">প্যাকেজ</button><button data-tab="vouchers">ভাউচার</button><button data-tab="customers">কাস্টমার</button><button data-tab="clients">ডিভাইস</button><button data-tab="router">রাউটার</button><button data-tab="settings">সেটিংস</button>
+ </nav>
+ <main>
+  <section id="payments" class="tabPane"><div class="row"><h3>Payment Requests</h3><span class="sub">Approve করলে voucher তৈরি হবে</span></div><div id="paymentList" class="list"></div></section>
+  <section id="packages" class="tabPane hidden"><div class="row"><h3>Packages</h3><button id="addPackageBtn">+ নতুন প্যাকেজ</button></div><div id="packageList" class="list"></div>
+   <div id="packageForm" class="card hidden"><h3>নতুন প্যাকেজ</h3><form id="newPackageForm"><div class="grid2"><div><label>ID (যেমন 7d)</label><input id="pkgId" required pattern="[A-Za-z0-9_-]{1,20}"></div><div><label>নাম</label><input id="pkgName" required></div><div><label>মিনিট</label><input id="pkgMinutes" type="number" min="1" required></div><div><label>মূল্য (৳)</label><input id="pkgPrice" type="number" min="0" required></div></div><div class="actions"><button>সংরক্ষণ</button><button type="button" class="secondary" id="cancelPackageBtn">বাতিল</button></div></form></div>
+  </section>
+  <section id="vouchers" class="tabPane hidden"><div class="row"><h3>Voucher Management</h3><button id="createVoucherBtn">+ ভাউচার তৈরি</button></div><div id="voucherForm" class="card hidden"><form id="newVoucherForm"><label>প্যাকেজ</label><select id="voucherPackage" required></select><label>পরিমাণ (১–২০)</label><input id="voucherQty" type="number" min="1" max="20" value="1" required><div class="actions"><button>তৈরি করুন</button><button type="button" class="secondary" id="cancelVoucherBtn">বাতিল</button></div></form><div id="createdCodes"></div></div><div id="voucherList" class="list"></div></section>
+  <section id="customers" class="tabPane hidden"><h3>Customers</h3><input id="customerSearch" placeholder="নাম / মোবাইল / Device ID দিয়ে খুঁজুন"><div id="customerList" class="list"></div></section>
+  <section id="clients" class="tabPane hidden"><h3>Registered Devices</h3><p class="sub">Database-এ নিবন্ধিত ডিভাইস। Router Adapter যুক্ত না হওয়া পর্যন্ত Live Connected/Disconnected অবস্থা পাওয়া যাবে না।</p><input id="clientSearch" placeholder="নাম / মোবাইল / Device ID দিয়ে খুঁজুন"><div id="clientList" class="list"></div></section>
+  <section id="router" class="tabPane hidden"><h3>Router Connection</h3><div class="card"><div class="row"><div><strong id="routerStatus">সংযোগ নেই</strong><div class="sub" id="routerDetail">OpenWrt adapter এখনো যুক্ত হয়নি</div></div><span class="pill bad">OFFLINE</span></div><p class="small">এই পর্যায়ে রাউটারের live client বা internet control দেখানো হচ্ছে না। Adapter সংযুক্ত হলে এখানে বাস্তব তথ্য আসবে।</p></div></section>
+  <section id="settings" class="tabPane hidden"><h3>System & Settings</h3><div id="systemStatus" class="list"><div class="empty">স্ট্যাটাস লোড হচ্ছে…</div></div><p class="small">Admin password এবং secret Render Environment Variables-এ থাকবে; এখানে সেগুলো দেখানো হবে না।</p></section>
+ </main>
+ <footer class="small" style="padding:18px 2px">Helmet Gallery V2 · Router status is not connected yet.</footer>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+let data={payments:[],packages:[],vouchers:[],customers:[]};
+function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function money(v){return '৳'+Number(v||0).toLocaleString('en-BD')}
+function date(v){return v?new Date(v).toLocaleString('bn-BD'):'—'}
+function msg(t){$('globalMsg').textContent=t;$('globalMsg').classList.remove('hidden');setTimeout(()=>$('globalMsg').classList.add('hidden'),4500)}
+async function api(path,opts={}){const r=await fetch(path,{credentials:'same-origin',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});let j={};try{j=await r.json()}catch{}if(r.status===401){showLogin();throw Error('সেশন শেষ হয়েছে, আবার লগইন করুন')}if(!r.ok||j.success===false)throw Error(j.message||'অনুরোধ সফল হয়নি');return j}
+function showLogin(){$('appView').classList.add('hidden');$('loginView').classList.remove('hidden')}
+function showApp(){$('loginView').classList.add('hidden');$('appView').classList.remove('hidden')}
+async function checkSession(){try{const s=await api('/api/admin/session');if(s.authenticated){showApp();await loadData();await loadSystemStatus()}else showLogin()}catch{showLogin()}}
+async function loadData(){try{const d=await api('/api/admin/all-data');data=d;$('sPending').textContent=d.stats.pending;$('sIncome').textContent=money(d.stats.monthlyIncome);$('sApproved').textContent=d.stats.approved;$('sCustomers').textContent=d.stats.totalCustomers;renderAll()}catch(e){msg(e.message)}}
+function renderAll(){renderPayments();renderPackages();renderVouchers();renderCustomers();renderClients();$('voucherPackage').innerHTML=data.packages.filter(p=>p.is_active).map(p=>`<option value="${esc(p.id)}">${esc(p.name)} — ${money(p.price)}</option>`).join('')}
+function statusPill(s){let cls=s==='APPROVED'||s==='ACTIVE'?'good':s==='REJECTED'||s==='EXPIRED'?'bad':'wait';return `<span class="pill ${cls}">${esc(s||'UNKNOWN')}</span>`}
+function renderPayments(){const el=$('paymentList');if(!data.payments.length){el.innerHTML='<div class="empty">কোনো পেমেন্ট পাওয়া যায়নি</div>';return}el.innerHTML=data.payments.map(p=>`<article class="item"><div><strong>${esc(p.package?.name||'Package')} · ${money(p.package?.price)}</strong><div class="meta">TXID: ${esc(p.transactionId)} · ${date(p.createdAt)}</div><div class="meta">Device: ${esc(p.deviceId)} · ${esc(p.paymentId)}</div><div style="margin-top:7px">${statusPill(p.status)}</div></div><div class="actions">${p.status==='PENDING'?`<button data-pay="${esc(p.paymentId)}" data-action="APPROVE">Approve</button><button class="danger" data-pay="${esc(p.paymentId)}" data-action="REJECT">Reject</button>`:''}</div></article>`).join('')}
+function renderPackages(){const el=$('packageList');el.innerHTML=data.packages.map(p=>`<article class="item"><div><strong>${esc(p.name)} — ${money(p.price)}</strong><div class="meta">${esc(p.id)} · ${Number(p.minutes)} মিনিট</div><div style="margin-top:6px">${p.is_active?'<span class="pill good">ACTIVE</span>':'<span class="pill bad">INACTIVE</span>'}</div></div><button class="secondary" data-pkg="${esc(p.id)}" data-enabled="${p.is_active?'true':'false'}">${p.is_active?'বন্ধ করুন':'চালু করুন'}</button></article>`).join('')||'<div class="empty">কোনো প্যাকেজ নেই</div>'}
+function renderVouchers(){const el=$('voucherList');el.innerHTML=data.vouchers.map(v=>`<article class="item"><div><strong>${esc(v.voucherCode)}</strong><div class="meta">${esc(v.package?.name||'')} · ${date(v.createdAt)}</div><div class="meta">Device: ${esc(v.deviceId||'এখনো বরাদ্দ হয়নি')}</div><div style="margin-top:6px">${statusPill(v.status)}</div></div><button class="secondary" data-copy="${esc(v.voucherCode)}">কপি</button></article>`).join('')||'<div class="empty">কোনো ভাউচার নেই</div>'}
+function renderCustomers(){const q=$('customerSearch').value.toLowerCase();const rows=data.customers.filter(c=>[c.name,c.phone,c.deviceId,c.customerId].some(x=>String(x||'').toLowerCase().includes(q)));$('customerList').innerHTML=rows.map(c=>`<article class="item"><div><strong>${esc(c.name||'নাম নেই')}</strong><div class="meta">মোবাইল: ${esc(c.phone||'—')} · ${esc(c.deviceModel||'')}</div><div class="meta">Device: ${esc(c.deviceId)} · ${date(c.createdAt)}</div></div></article>`).join('')||'<div class="empty">কাস্টমার পাওয়া যায়নি</div>'}
+function renderClients(){const q=$('clientSearch').value.toLowerCase();const rows=data.customers.filter(c=>[c.name,c.phone,c.deviceId,c.deviceModel].some(x=>String(x||'').toLowerCase().includes(q)));$('clientList').innerHTML=rows.map(c=>`<article class="item"><div><strong>${esc(c.deviceModel||'Registered device')}</strong><div class="meta">${esc(c.name||'নাম নেই')} · ${esc(c.phone||'—')}</div><div class="meta">Device ID: ${esc(c.deviceId)}</div><div class="meta">রেজিস্ট্রেশন: ${date(c.createdAt)}</div></div><span class="pill wait">Live status অজানা</span></article>`).join('')||'<div class="empty">নিবন্ধিত ডিভাইস পাওয়া যায়নি</div>'}
+async function loadSystemStatus(){try{const s=await api('/api/admin/system/status');const rows=[['Server',s.server],['Database',s.database],['Telegram',s.telegram],['Router',s.router],['Node.js',s.node]];$('systemStatus').innerHTML=rows.map(([k,v])=>`<article class="item"><strong>${esc(k)}</strong><span class="pill ${v==='ONLINE'||v==='CONFIGURED'?'good':v==='NOT_CONFIGURED'||v==='NOT_CONNECTED'?'wait':'bad'}">${esc(v)}</span></article>`).join('')}catch(e){$('systemStatus').innerHTML=`<div class="notice">${esc(e.message)}</div>`}}
+$('loginForm').addEventListener('submit',async e=>{e.preventDefault();$('loginMsg').classList.add('hidden');try{await api('/api/admin/login',{method:'POST',body:JSON.stringify({username:$('username').value,password:$('password').value})});showApp();await loadData();await loadSystemStatus()}catch(err){$('loginMsg').textContent=err.message;$('loginMsg').classList.remove('hidden')}});
+$('logoutBtn').onclick=async()=>{try{await api('/api/admin/logout',{method:'POST',body:'{}'})}catch{}showLogin()};
+$('refreshBtn').onclick=async()=>{await loadData();await loadSystemStatus()};
+$('tabs').onclick=e=>{const b=e.target.closest('button[data-tab]');if(!b)return;document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.tabPane').forEach(x=>x.classList.toggle('hidden',x.id!==b.dataset.tab))};
+$('paymentList').onclick=async e=>{const b=e.target.closest('button[data-pay]');if(!b)return;if(b.dataset.action==='REJECT'&&!confirm('এই পেমেন্ট Reject করবেন?'))return;if(b.dataset.action==='APPROVE'&&!confirm('Approve করে voucher তৈরি করবেন?'))return;b.disabled=true;try{await api('/api/admin/payment-action',{method:'POST',body:JSON.stringify({paymentId:b.dataset.pay,action:b.dataset.action})});msg('পেমেন্ট আপডেট হয়েছে');await loadData()}catch(err){msg(err.message);b.disabled=false}};
+$('packageList').onclick=async e=>{const b=e.target.closest('button[data-pkg]');if(!b)return;b.disabled=true;try{await api('/api/admin/package-toggle',{method:'POST',body:JSON.stringify({id:b.dataset.pkg,is_active:b.dataset.enabled!=='true'})});await loadData()}catch(err){msg(err.message);b.disabled=false}};
+$('addPackageBtn').onclick=()=>$('packageForm').classList.remove('hidden');$('cancelPackageBtn').onclick=()=>$('packageForm').classList.add('hidden');
+$('newPackageForm').onsubmit=async e=>{e.preventDefault();try{await api('/api/admin/package-add',{method:'POST',body:JSON.stringify({id:$('pkgId').value,name:$('pkgName').value,minutes:Number($('pkgMinutes').value),price:Number($('pkgPrice').value)})});e.target.reset();$('packageForm').classList.add('hidden');msg('প্যাকেজ যোগ হয়েছে');await loadData()}catch(err){msg(err.message)}};
+$('createVoucherBtn').onclick=()=>$('voucherForm').classList.remove('hidden');$('cancelVoucherBtn').onclick=()=>$('voucherForm').classList.add('hidden');
+$('newVoucherForm').onsubmit=async e=>{e.preventDefault();try{const r=await api('/api/admin/vouchers/create',{method:'POST',body:JSON.stringify({packageId:$('voucherPackage').value,quantity:Number($('voucherQty').value)})});$('createdCodes').innerHTML='<div class="notice"><strong>তৈরি হওয়া কোড:</strong><br>'+r.vouchers.map(v=>esc(v.voucherCode)).join('<br>')+'</div>';msg('ভাউচার তৈরি হয়েছে');await loadData()}catch(err){msg(err.message)}};
+$('voucherList').onclick=e=>{const b=e.target.closest('button[data-copy]');if(b)navigator.clipboard?.writeText(b.dataset.copy).then(()=>msg('কোড কপি হয়েছে')).catch(()=>msg('কপি করা যায়নি'))};
+$('customerSearch').oninput=renderCustomers;$('clientSearch').oninput=renderClients;
+checkSession();
+</script></body></html>
