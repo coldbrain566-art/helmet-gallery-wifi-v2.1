@@ -13,6 +13,7 @@ const ADMIN_USERNAME = process.env.ADMIN_USERNAME || '';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SESSION_SECRET = process.env.SESSION_SECRET || '';
 const NODE_ENV = process.env.NODE_ENV || 'development';
+const ROUTER_KEY_PEPPER = process.env.ROUTER_KEY_PEPPER || '';
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const sessions = new Map();
 const loginAttempts = new Map();
@@ -326,6 +327,20 @@ async function pollTelegram() {
   }
 }
 
+
+function routerKeyHash(token) {
+  return crypto.createHash('sha256').update(`${ROUTER_KEY_PEPPER}:${token}`).digest('hex');
+}
+async function authenticateRouter(req) {
+  if (!ROUTER_KEY_PEPPER || ROUTER_KEY_PEPPER.length < 32) return null;
+  const match = String(req.headers.authorization || '').match(/^Bearer ([A-Za-z0-9_-]{40,100})$/);
+  if (!match) return null;
+  const keyHash = routerKeyHash(match[1]);
+  const result = await supabase.from('routers').select('id,router_id,name,is_active')
+    .eq('api_key_hash', keyHash).eq('is_active', true).maybeSingle();
+  if (result.error) throw result.error;
+  return result.data || null;
+}
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const p = url.pathname;
@@ -334,6 +349,24 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/health') {
       return json(res, 200, { success: true, service: 'helmet-gallery-v2', time: new Date().toISOString() });
     }
+    // Router connector API: per-router bearer key; no Supabase credentials on device.
+    if (req.method === 'POST' && p === '/api/router/v1/heartbeat') {
+      const router = await authenticateRouter(req);
+      if (!router) return json(res, 401, { success: false, message: 'Router authentication failed' });
+      const body = await readBody(req, 16 * 1024);
+      const firmware = String(body.firmware || '').slice(0, 80);
+      const model = String(body.model || '').slice(0, 120);
+      const uptime = Number(body.uptime);
+      const update = await supabase.from('routers').update({
+        last_seen_at: new Date().toISOString(), status: 'ONLINE',
+        firmware: firmware || null, model: model || null,
+        uptime_seconds: Number.isFinite(uptime) && uptime >= 0 ? Math.floor(uptime) : null,
+        last_ip: String(req.socket.remoteAddress || '').slice(0, 64)
+      }).eq('id', router.id).select('router_id,name,last_seen_at,status').single();
+      if (update.error) throw update.error;
+      return json(res, 200, { success: true, router: update.data, serverTime: new Date().toISOString() });
+    }
+
     if (req.method === 'GET' && p === '/logo.png') {
       return fs.readFile(path.join(__dirname, 'logo.png'), (err, data) =>
         err ? json(res, 404, { success: false }) : (res.writeHead(200, { 'Content-Type': 'image/png' }), res.end(data)));
@@ -570,6 +603,45 @@ const server = http.createServer(async (req, res) => {
     // Protected admin API
     if (p.startsWith('/api/admin/')) {
       if (!requireAdmin(req, res)) return;
+      if (req.method === 'GET' && p === '/api/admin/routers') {
+        const result = await supabase.from('routers')
+          .select('router_id,name,location,is_active,status,model,firmware,uptime_seconds,last_seen_at,created_at')
+          .order('created_at', { ascending: false });
+        if (result.error) throw result.error;
+        const now = Date.now();
+        const routers = (result.data || []).map(r => ({
+          ...r,
+          status: r.last_seen_at && now - new Date(r.last_seen_at).getTime() < 120000 ? 'ONLINE' : 'OFFLINE'
+        }));
+        return json(res, 200, { success: true, routers });
+      }
+      if (req.method === 'POST' && p === '/api/admin/routers') {
+        if (!ROUTER_KEY_PEPPER || ROUTER_KEY_PEPPER.length < 32)
+          return json(res, 503, { success: false, message: 'Server environment-এ ROUTER_KEY_PEPPER (কমপক্ষে 32 characters) সেট করা হয়নি' });
+        const body = await readBody(req, 10 * 1024);
+        const name = String(body.name || '').trim().slice(0, 80);
+        const location = String(body.location || '').trim().slice(0, 120);
+        if (!name) return json(res, 400, { success: false, message: 'Router name দিন' });
+        const routerId = `HG-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+        const apiKey = `hg_${crypto.randomBytes(32).toString('base64url')}`;
+        const inserted = await supabase.from('routers').insert({
+          router_id: routerId, name, location: location || null,
+          api_key_hash: routerKeyHash(apiKey), is_active: true, status: 'NEVER_CONNECTED'
+        }).select('router_id,name,location,created_at').single();
+        if (inserted.error) throw inserted.error;
+        return json(res, 201, { success: true, router: inserted.data, apiKey,
+          warning: 'API key এই মুহূর্তে একবারই দেখানো হচ্ছে। নিরাপদে সংরক্ষণ করুন।' });
+      }
+      if (req.method === 'POST' && p === '/api/admin/routers/revoke') {
+        const body = await readBody(req, 10 * 1024);
+        const routerId = String(body.routerId || '').trim();
+        if (!/^HG-[A-F0-9]{12}$/.test(routerId)) return json(res, 400, { success: false, message: 'Router ID সঠিক নয়' });
+        const result = await supabase.from('routers').update({ is_active: false, status: 'REVOKED' })
+          .eq('router_id', routerId).select('router_id').maybeSingle();
+        if (result.error) throw result.error;
+        if (!result.data) return json(res, 404, { success: false, message: 'Router পাওয়া যায়নি' });
+        return json(res, 200, { success: true, message: 'Router key revoked' });
+      }
       if (req.method === 'GET' && p === '/api/admin/all-data') return json(res, 200, await adminAllData());
       if (req.method === 'GET' && p === '/api/admin/messages') {
         const result = await supabase.from('chat_messages').select('*').order('created_at', { ascending: false }).limit(250);
@@ -635,7 +707,12 @@ const server = http.createServer(async (req, res) => {
         return json(res, 201, { success: true, vouchers: result.data.map(formatVoucher) });
       }
       if (req.method === 'GET' && p === '/api/admin/router/status') {
-        return json(res, 200, { success: true, connected: false, adapter: 'openwrt', message: 'Router adapter এখনো সংযুক্ত হয়নি' });
+        const result = await supabase.from('routers').select('router_id,name,status,last_seen_at,is_active');
+        if (result.error) throw result.error;
+        const active = (result.data || []).filter(r => r.is_active);
+        const online = active.filter(r => r.last_seen_at && Date.now() - new Date(r.last_seen_at).getTime() < 120000);
+        return json(res, 200, { success: true, connected: online.length > 0, adapter: 'openwrt',
+          total: active.length, online: online.length, routers: active });
       }
       if (req.method === 'GET' && p === '/api/admin/system/status') {
         let database = 'OFFLINE';
@@ -646,9 +723,18 @@ const server = http.createServer(async (req, res) => {
         } catch (error) {
           console.error('System status database probe:', error.message);
         }
+        let router = 'NOT_CONNECTED';
+        try {
+          const rr = await supabase.from('routers').select('last_seen_at,is_active');
+          if (!rr.error) {
+            const active = (rr.data || []).filter(x => x.is_active);
+            router = active.some(x => x.last_seen_at && Date.now() - new Date(x.last_seen_at).getTime() < 120000)
+              ? 'ONLINE' : (active.length ? 'OFFLINE' : 'NOT_CONNECTED');
+          }
+        } catch (_) {}
         return json(res, 200, { success: true, server: 'ONLINE', database,
           telegram: TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID ? 'CONFIGURED' : 'NOT_CONFIGURED',
-          router: 'NOT_CONNECTED', node: process.version });
+          router, node: process.version });
       }
       if (req.method === 'GET' && p === '/api/admin/insights') {
         const data = await adminAllData();

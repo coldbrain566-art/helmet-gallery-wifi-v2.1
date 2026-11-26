@@ -83,7 +83,21 @@ input,select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--l
    <section id="insights" class="tabPane hidden"><div class="section-head"><h2>Insights</h2></div><div class="empty">Router-এর Live Traffic ও Resource Data সংযুক্ত হলে এখানে Insights দেখানো হবে।</div></section>
    <section id="internet" class="tabPane hidden"><div class="section-head"><h2>Internet</h2></div><div class="empty">Internet WAN Control Router Adapter যুক্ত হওয়ার পর চালু হবে।</div></section>
    <section id="wireless" class="tabPane hidden"><div class="section-head"><h2>Wireless</h2></div><div class="empty">SSID, Wi-Fi Password ও Radio Control Router Adapter যুক্ত হওয়ার পর চালু হবে।</div></section>
-   <section id="router" class="tabPane hidden"><div class="section-head"><h2>Router Connection</h2></div><div class="panel-card"><div class="row"><div><strong id="routerStatus">সংযোগ নেই</strong><div class="sub" id="routerDetail">OpenWrt adapter এখনো যুক্ত হয়নি</div></div><span class="pill wait">NOT_CONNECTED</span></div><p class="small">এই পর্যায়ে রাউটারের live client বা internet control দেখানো হচ্ছে না। Adapter সংযুক্ত হলে এখানে বাস্তব তথ্য আসবে।</p></div></section>
+   <section id="router" class="tabPane hidden">
+    <div class="section-head"><h2>Router Connection</h2><button class="secondary" id="refreshRoutersBtn">Refresh</button></div>
+    <div class="panel-card">
+     <h3>নতুন Router যোগ করুন</h3>
+     <p class="small">প্রতিটি OpenWrt রাউটারের জন্য আলাদা পরিচয় ও API Key তৈরি হবে। Key একবারই দেখানো হবে।</p>
+     <form id="newRouterForm" class="form-grid">
+      <label>Router-এর নাম<input id="routerName" required maxlength="80" placeholder="যেমন: Shop Router"></label>
+      <label>Location (ঐচ্ছিক)<input id="routerLocation" maxlength="120" placeholder="যেমন: Shop / Home"></label>
+      <button type="submit">Router তৈরি করুন</button>
+     </form>
+     <div id="routerKeyBox" class="notice hidden" style="margin-top:12px;overflow-wrap:anywhere"></div>
+    </div>
+    <div class="panel-card"><h3>Registered Routers</h3><div id="routerList" class="list"><div class="empty">লোড হচ্ছে…</div></div></div>
+    <p class="small">এই Phase 1-এ শুধু নিরাপদ heartbeat ও online status চালু হচ্ছে। Voucher sync, client control ও offline fallback এখনো চালু নয়।</p>
+   </section>
    <section id="settings" class="tabPane hidden"><div class="section-head"><h2>System & Settings</h2></div><div id="systemStatus" class="list"><div class="empty">স্ট্যাটাস লোড হচ্ছে…</div></div><p class="small">Admin password এবং secret Render Environment Variables-এ থাকবে; এখানে সেগুলো দেখানো হবে না।</p></section>
    <footer class="small" style="padding:25px 2px">Helmet Gallery V2 · Secure Router Management</footer>
   </main>
@@ -102,6 +116,29 @@ function msg(t){$('globalMsg').textContent=t;$('globalMsg').classList.remove('hi
 async function api(path,opts={}){const r=await fetch(path,{credentials:'same-origin',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});let j={};try{j=await r.json()}catch{}if(r.status===401){showLogin();throw Error('সেশন শেষ হয়েছে, আবার লগইন করুন')}if(!r.ok||j.success===false)throw Error(j.message||'অনুরোধ সফল হয়নি');return j}
 function showLogin(){$('appView').classList.add('hidden');$('loginView').classList.remove('hidden')}
 function showApp(){$('loginView').classList.add('hidden');$('appView').classList.remove('hidden');openTab('overview')}
+async function loadRouters(){
+ const el=$('routerList'); if(!el)return; el.innerHTML='<div class="empty">লোড হচ্ছে…</div>';
+ try{
+  const r=await api('/api/admin/routers'); const rows=r.routers||[];
+  el.innerHTML=rows.map(x=>`<article class="item"><div><strong>${esc(x.name)}</strong><div class="meta">${esc(x.router_id)} · ${esc(x.location||'Location নেই')}</div><div class="meta">${esc(x.model||'Model অজানা')} · ${esc(x.firmware||'Firmware অজানা')}</div><div class="meta">শেষ সংযোগ: ${date(x.last_seen_at)}</div><div style="margin-top:6px">${statusPill(x.status||'OFFLINE')} ${x.is_active?'<span class="pill good">ACTIVE</span>':'<span class="pill bad">REVOKED</span>'}</div></div>${x.is_active?`<button class="danger" data-revoke-router="${esc(x.router_id)}">Revoke</button>`:''}</article>`).join('')||'<div class="empty">এখনো কোনো Router যোগ করা হয়নি</div>';
+ }catch(e){el.innerHTML=`<div class="notice">${esc(e.message)}</div>`}
+}
+$('refreshRoutersBtn')?.addEventListener('click',loadRouters);
+$('newRouterForm')?.addEventListener('submit',async e=>{
+ e.preventDefault(); const btn=e.submitter; btn.disabled=true;
+ try{
+  const r=await api('/api/admin/routers',{method:'POST',body:JSON.stringify({name:$('routerName').value.trim(),location:$('routerLocation').value.trim()})});
+  $('routerKeyBox').classList.remove('hidden');
+  $('routerKeyBox').innerHTML=`<strong>Router তৈরি হয়েছে: ${esc(r.router.router_id)}</strong><p>এই API Key শুধু এখন দেখানো হচ্ছে। এটি কপি করে নিরাপদে রাখুন।</p><code style="display:block;user-select:all">${esc(r.apiKey)}</code><button type="button" id="copyRouterKeyBtn" class="secondary" style="margin-top:8px">API Key কপি করুন</button>`;
+  $('copyRouterKeyBtn').onclick=()=>navigator.clipboard?.writeText(r.apiKey).then(()=>msg('API Key কপি হয়েছে')).catch(()=>msg('কপি করা যায়নি'));
+  e.target.reset(); msg('Router তৈরি হয়েছে'); await loadRouters();
+ }catch(err){msg(err.message)}finally{btn.disabled=false}
+});
+$('routerList')?.addEventListener('click',async e=>{
+ const b=e.target.closest('[data-revoke-router]'); if(!b)return;
+ if(!confirm('এই Router-এর API Key বন্ধ করবেন?'))return; b.disabled=true;
+ try{await api('/api/admin/routers/revoke',{method:'POST',body:JSON.stringify({routerId:b.dataset.revokeRouter})});msg('Router Key বন্ধ করা হয়েছে');await loadRouters()}catch(err){msg(err.message);b.disabled=false}
+});
 async function checkSession(){try{const s=await api('/api/admin/session');if(s.authenticated){showApp();await loadData();await loadSystemStatus();await loadMessages()}else showLogin()}catch{showLogin()}}
 async function loadData(){try{const d=await api('/api/admin/all-data');data=d;$('sPending').textContent=d.stats.pending;$('sIncome').textContent=money(d.stats.monthlyIncome);$('sApproved').textContent=d.stats.approved;$('sCustomers').textContent=d.stats.totalCustomers;renderAll()}catch(e){msg(e.message)}}
 function renderAll(){renderPayments();renderPackages();renderVouchers();renderCustomers();renderClients();$('voucherPackage').innerHTML=data.packages.filter(p=>p.is_active).map(p=>`<option value="${esc(p.id)}">${esc(p.name)} — ${money(p.price)}</option>`).join('')}
@@ -147,7 +184,7 @@ $('loginForm').addEventListener('submit',async e=>{
 $('logoutBtn').onclick=async()=>{try{await api('/api/admin/logout',{method:'POST',body:'{}'})}catch{}document.body.classList.remove('drawer-open');showLogin()};
 $('refreshBtn').onclick=async()=>{await loadData();await loadSystemStatus()};
 function openTab(tab){
- const pane=$(tab);if(!pane)return; if(tab==='messages')loadMessages();
+ const pane=$(tab);if(!pane)return; if(tab==='messages')loadMessages(); if(tab==='router')loadRouters();
  document.querySelectorAll('.tabPane').forEach(x=>x.classList.toggle('hidden',x.id!==tab));
  document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));
  const names={overview:'Overview',messages:'Messages',clients:'Clients',vouchers:'Vouchers',allowed:'Allowed Devices',packages:'Packages',insights:'Insights',internet:'Internet',wireless:'Wireless',payments:'Payments',customers:'Customers',router:'Router',settings:'Settings'};

@@ -1,0 +1,25 @@
+HELMET GALLERY ROUTER CONNECTOR — PHASE 1.1 VALIDATION
+
+Source reviewed:
+- server.js
+- admin.html
+- package.json
+- Supabase router migration
+- OpenWrt connector and init script
+
+Checks completed:
+- `node --check server.js`: PASS
+- `sh -n openwrt/usr/bin/helmet-router-connector`: PASS
+- Server code contains the router heartbeat endpoint and protected admin router endpoints.
+- Connector uses HTTPS-only URLs and per-router Bearer key.
+- Router database migration hardened with RLS enabled and browser-role privileges revoked.
+
+Not yet tested:
+- npm install / runtime startup (dependencies are not installed in this workspace).
+- Live Supabase database connectivity.
+- Render staging deployment.
+- Actual router heartbeat from OpenWrt.
+- Voucher sync, client authentication, or offline voucher fallback (not implemented in Phase 1).
+
+Important:
+No production service or physical router was changed. Do not apply SQL or deploy until you confirm a separate staging Supabase/Render environment and backup.
