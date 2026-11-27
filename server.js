@@ -38,10 +38,10 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, {
 });
 
 const fallbackPackages = [
-  { id: '3h', name: '৩ ঘণ্টা', minutes: 180, price: 5 },
-  { id: '1d', name: '১ দিন', minutes: 1440, price: 11 },
-  { id: '5d', name: '৫ দিন', minutes: 7200, price: 31 },
-  { id: '14d', name: '১৪ দিন', minutes: 20160, price: 61 },
+  { id: '1h', name: '১ ঘণ্টা', minutes: 60, price: 5 },
+  { id: '3h', name: '৩ ঘণ্টা', minutes: 180, price: 11 },
+  { id: '1d', name: '১ দিন', minutes: 1440, price: 21 },
+  { id: '15d', name: '১৫ দিন', minutes: 21600, price: 61 },
   { id: '28d', name: '২৮ দিন', minutes: 40320, price: 101 },
   { id: '45d', name: '৪৫ দিন', minutes: 64800, price: 151 }
 ];
@@ -365,6 +365,36 @@ const server = http.createServer(async (req, res) => {
       }).eq('id', router.id).select('router_id,name,last_seen_at,status').single();
       if (update.error) throw update.error;
       return json(res, 200, { success: true, router: update.data, serverTime: new Date().toISOString() });
+    }
+
+    // Router-side OpenNDS authorization bridge. This reuses the existing vouchers table;
+    // it does not create a second voucher system or alter voucher ownership.
+    if (req.method === 'POST' && p === '/api/router/v1/voucher/authorize') {
+      const router = await authenticateRouter(req);
+      if (!router) return json(res, 401, { success: false, message: 'Router authentication failed' });
+      const body = await readBody(req, 8 * 1024);
+      const code = String(body.voucherCode || '').trim().toUpperCase();
+      const deviceId = String(body.deviceId || '').trim().toLowerCase();
+      if (!/^[A-Z0-9_-]{4,32}$/.test(code) || !/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(deviceId)) {
+        return json(res, 400, { success: false, message: 'Voucher code or client MAC invalid' });
+      }
+      const found = await supabase.from('vouchers')
+        .select('voucher_code,device_id,status,activated_at,expires_at,minutes')
+        .eq('voucher_code', code).maybeSingle();
+      if (found.error) throw found.error;
+      const v = found.data;
+      if (!v) return json(res, 404, { success: false, message: 'Voucher not found' });
+      if (String(v.device_id || '').trim().toLowerCase() !== deviceId) {
+        return json(res, 403, { success: false, message: 'Voucher belongs to another device' });
+      }
+      if (v.status !== 'USED' || !v.activated_at || !v.expires_at) {
+        return json(res, 403, { success: false, message: 'Voucher is not activated' });
+      }
+      const remaining = Math.floor((new Date(v.expires_at).getTime() - Date.now()) / 1000);
+      if (!Number.isFinite(remaining) || remaining <= 0) {
+        return json(res, 403, { success: false, message: 'Voucher expired' });
+      }
+      return json(res, 200, { success: true, sessionSeconds: remaining, expiresAt: v.expires_at, routerId: router.router_id });
     }
 
     if (req.method === 'GET' && p === '/logo.png') {
