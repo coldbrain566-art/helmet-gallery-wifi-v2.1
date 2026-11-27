@@ -533,6 +533,24 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { success: true, router: update.data, serverTime: new Date().toISOString() });
     }
 
+    if (req.method === 'POST' && p === '/api/router/v1/telemetry') {
+      const router = await authenticateRouter(req);
+      if (!router) return json(res, 401, { success: false, message: 'Router authentication failed' });
+      const body = await readBody(req, 8 * 1024);
+      const n = (v, max = 1e12) => { const x = Number(v); return Number.isFinite(x) && x >= 0 && x <= max ? x : null; };
+      const telemetry = {
+        cpu_percent: n(body.cpu_percent, 100), memory_percent: n(body.memory_percent, 100),
+        memory_used_mb: n(body.memory_used_mb, 1e7), memory_total_mb: n(body.memory_total_mb, 1e7),
+        connected_clients: n(body.connected_clients, 10000), uptime_seconds: n(body.uptime_seconds, 1e10),
+        rx_kbps: n(body.rx_kbps, 1e9), tx_kbps: n(body.tx_kbps, 1e9),
+        updated_at: new Date().toISOString()
+      };
+      const update = await supabase.from('routers').update({ telemetry, last_seen_at: telemetry.updated_at, status: 'ONLINE' })
+        .eq('id', router.id).select('router_id,last_seen_at,status').single();
+      if (update.error) throw update.error;
+      return json(res, 200, { success: true, telemetryAt: telemetry.updated_at });
+    }
+
     // Router-side OpenNDS authorization bridge. This reuses the existing vouchers table;
     // it does not create a second voucher system or alter voucher ownership.
     if (req.method === 'POST' && p === '/api/router/v1/voucher/authorize') {
@@ -903,7 +921,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 201, { success: true, vouchers: result.data.map(formatVoucher) });
       }
       if (req.method === 'GET' && p === '/api/admin/router/status') {
-        const result = await supabase.from('routers').select('router_id,name,status,last_seen_at,is_active');
+        const result = await supabase.from('routers').select('router_id,name,status,last_seen_at,is_active,telemetry');
         if (result.error) throw result.error;
         const active = (result.data || []).filter(r => r.is_active);
         const online = active.filter(r => r.last_seen_at && Date.now() - new Date(r.last_seen_at).getTime() < 120000);
