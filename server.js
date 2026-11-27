@@ -81,7 +81,14 @@ function readBody(req, maxBytes = 1024 * 1024) {
     });
     req.on('end', () => {
       if (!raw) return resolve({});
-      try { resolve(JSON.parse(raw)); } catch { reject(new Error('Invalid JSON')); }
+      try { resolve(JSON.parse(raw)); } catch {
+        // Heartbeat payloads contain only model/firmware/uptime; retain a short preview
+        // so malformed legacy connector requests can be diagnosed without logging secrets.
+        if (new URL(req.url, 'http://localhost').pathname === '/api/router/v1/heartbeat') {
+          req._hgHeartbeatPreview = raw.slice(0, 180).replace(/[\r\n\t]/g, ' ');
+        }
+        reject(new Error('Invalid JSON'));
+      }
     });
     req.on('error', reject);
   });
@@ -168,10 +175,20 @@ async function telegram(method, payload = {}) {
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(10000)
     });
-    const data = await response.json();
-    return data.ok ? data.result : null;
+    let data;
+    try { data = await response.json(); }
+    catch (error) {
+      console.error(`Telegram API ${method}: non-JSON response; HTTP ${response.status}; ${error.message}`);
+      return null;
+    }
+    if (!response.ok || !data.ok) {
+      console.error(`Telegram API ${method}: HTTP ${response.status}; code=${data.error_code || 'unknown'}; description=${String(data.description || 'unknown').slice(0, 240)}`);
+      return null;
+    }
+    return data.result;
   } catch (error) {
-    console.error('Telegram API:', error.message);
+    const cause = error.cause || {};
+    console.error(`Telegram API ${method}: ${error.message}; cause=${cause.code || cause.name || 'unknown'}; syscall=${cause.syscall || 'n/a'}; host=${cause.hostname || 'n/a'}`);
     return null;
   }
 }
@@ -292,6 +309,9 @@ async function pollTelegram() {
   try {
     const response = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getUpdates?offset=${telegramOffset + 1}&timeout=15&allowed_updates=%5B%22message%22%2C%22callback_query%22%5D`, { signal: AbortSignal.timeout(20000) });
     const data = await response.json();
+    if (!response.ok || !data.ok) {
+      console.error(`Telegram polling API: HTTP ${response.status}; code=${data.error_code || 'unknown'}; description=${String(data.description || 'unknown').slice(0, 240)}`);
+    }
     if (data.ok && Array.isArray(data.result)) {
       for (const update of data.result) {
         telegramOffset = Math.max(telegramOffset, update.update_id);
@@ -323,7 +343,8 @@ async function pollTelegram() {
       }
     }
   } catch (error) {
-    console.error('Telegram polling:', error.message);
+    const cause = error.cause || {};
+    console.error(`Telegram polling: ${error.message}; cause=${cause.code || cause.name || 'unknown'}; syscall=${cause.syscall || 'n/a'}; host=${cause.hostname || 'n/a'}`);
   } finally {
     telegramPollRunning = false;
     setTimeout(pollTelegram, 3000);
@@ -920,6 +941,10 @@ const server = http.createServer(async (req, res) => {
 
     return json(res, 404, { success: false, message: 'পৃষ্ঠা পাওয়া যায়নি' });
   } catch (error) {
+    if (p === '/api/router/v1/heartbeat' && error.message === 'Invalid JSON') {
+      console.error(`Heartbeat rejected: invalid JSON; content-type=${req.headers['content-type'] || 'missing'}; content-length=${req.headers['content-length'] || 'unknown'}; preview=${req._hgHeartbeatPreview || '(empty)'}`);
+      return json(res, 400, { success: false, message: 'Invalid heartbeat JSON. Update the router connector payload.' });
+    }
     console.error(`${req.method} ${p}:`, error.message);
     return json(res, 500, { success: false, message: 'Server error', detail: NODE_ENV === 'development' ? error.message : undefined });
   }
