@@ -75,10 +75,13 @@ CONFIG=/etc/helmet-router-connector.conf
 : "${HG_SERVER_URL:?HG_SERVER_URL missing}"
 : "${HG_ROUTER_API_KEY:?HG_ROUTER_API_KEY missing}"
 while :; do
-  MODEL="$(ubus call system board 2>/dev/null | jsonfilter -e '@.model' 2>/dev/null || echo 'OpenWrt router')"
-  FIRMWARE="$(sed -n "s/^DISTRIB_DESCRIPTION='\(.*\)'/\1/p" /etc/openwrt_release 2>/dev/null | head -n 1)"
+  # Use fixed JSON-safe metadata. The previous dynamic shell interpolation
+  # allowed malformed model/firmware values to break the heartbeat JSON.
+  MODEL="OpenWrt router"
+  FIRMWARE="OpenWrt"
   UPTIME="$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)"
-  PAYLOAD="$(printf '{\"model\":\"%s\",\"firmware\":\"%s\",\"uptime\":%s}' "$(printf '%s' "$MODEL" | tr -cd '[:alnum:] .,_()/+-')" "$(printf '%s' "$FIRMWARE" | tr -cd '[:alnum:] .,_()/+-')" "${UPTIME:-0}")"
+  case "$UPTIME" in ''|*[!0-9]*) UPTIME=0 ;; esac
+  PAYLOAD="$(printf '{\"model\":\"%s\",\"firmware\":\"%s\",\"uptime\":%s}' "$MODEL" "$FIRMWARE" "$UPTIME")"
   if curl -sS --fail --connect-timeout 8 --max-time 15 -o /tmp/hg-router-response.json -H "Authorization: Bearer ${HG_ROUTER_API_KEY}" -H 'Content-Type: application/json' --data-binary "$PAYLOAD" "${HG_SERVER_URL%/}/api/router/v1/heartbeat" && grep -q '"success":true' /tmp/hg-router-response.json; then logger -t hg-router "Heartbeat accepted"; else logger -t hg-router "Heartbeat failed"; fi
   sleep "${HG_INTERVAL_SECONDS:-60}"
 done
