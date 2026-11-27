@@ -52,17 +52,18 @@ input,select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--l
   <main class="content">
    <div id="globalMsg" class="notice hidden"></div>
    <section id="overview" class="tabPane">
-    <div class="welcome"><div><h1>Overview</h1><p>আপনার নেটওয়ার্ক ও ব্যবসার সারসংক্ষেপ</p></div><span class="pill wait">Router: Not connected</span></div>
+    <div class="welcome"><div><h1>Overview</h1><p>আপনার নেটওয়ার্ক ও ব্যবসার সারসংক্ষেপ</p></div><span class="pill wait" id="routerOverviewBadge">Router: যাচাই হচ্ছে…</span></div>
     <section class="stats">
      <div class="stat-card"><span class="stat-icon">◷</span><div class="stat-label">Pending Payments</div><div class="stat-value" id="sPending">—</div></div>
      <div class="stat-card"><span class="stat-icon">৳</span><div class="stat-label">এই মাসের আয়</div><div class="stat-value" id="sIncome">—</div></div>
      <div class="stat-card"><span class="stat-icon">✓</span><div class="stat-label">Approved Payments</div><div class="stat-value" id="sApproved">—</div></div>
      <div class="stat-card"><span class="stat-icon">♧</span><div class="stat-label">Customers</div><div class="stat-value" id="sCustomers">—</div></div>
     </section>
-    <div class="section-head"><h2>Network Overview</h2><span class="pill wait">Waiting for router adapter</span></div>
+    <div class="section-head"><h2>Network Overview</h2><span class="pill wait" id="routerNetworkBadge">Router status যাচাই হচ্ছে…</span></div>
+    <div class="panel-card" id="routerSummary" style="margin-bottom:14px"><div class="empty">Router-এর সর্বশেষ Heartbeat অপেক্ষায়…</div></div>
     <div class="panel-grid">
-     <div class="panel-card"><h3>Live Internet Traffic</h3><div class="sub">Download / Upload bandwidth</div><div class="empty" style="margin-top:15px">Router সংযুক্ত হলে Live Traffic Graph এখানে দেখা যাবে</div></div>
-     <div class="panel-card"><h3>Router Resources</h3><div class="metric-row"><span class="metric-name">CPU Usage</span><span class="pill wait">Unavailable</span></div><div class="metric-row"><span class="metric-name">Memory Usage</span><span class="pill wait">Unavailable</span></div><div class="metric-row"><span class="metric-name">Connected Clients</span><span class="pill wait">Unavailable</span></div></div>
+     <div class="panel-card"><h3>Live Internet Traffic</h3><div class="sub">Download / Upload bandwidth</div><div class="empty" style="margin-top:15px">Heartbeat API বর্তমানে শুধু Router Online/Offline অবস্থা জানায়। Live Traffic-এর জন্য আলাদা bandwidth telemetry সংযোগ প্রয়োজন।</div></div>
+     <div class="panel-card"><h3>Router Resources</h3><div class="metric-row"><span class="metric-name">CPU Usage</span><span class="pill wait">Telemetry প্রয়োজন</span></div><div class="metric-row"><span class="metric-name">Memory Usage</span><span class="pill wait">Telemetry প্রয়োজন</span></div><div class="metric-row"><span class="metric-name">Connected Clients</span><span class="pill wait">Client API প্রয়োজন</span></div></div>
     </div>
     <div class="section-head"><h2>Quick Access</h2></div>
     <div class="quick-grid">
@@ -78,7 +79,7 @@ input,select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--l
    </section>
    <section id="vouchers" class="tabPane hidden"><div class="section-head"><h2>Vouchers</h2><button id="createVoucherBtn">+ ভাউচার তৈরি</button></div><div id="voucherForm" class="panel-card hidden"><form id="newVoucherForm"><label>প্যাকেজ</label><select id="voucherPackage" required></select><label>পরিমাণ (১–২০)</label><input id="voucherQty" type="number" min="1" max="20" value="1" required><div class="actions"><button>তৈরি করুন</button><button type="button" class="secondary" id="cancelVoucherBtn">বাতিল</button></div></form><div id="createdCodes"></div></div><div id="voucherList" class="list"></div></section>
    <section id="customers" class="tabPane hidden"><div class="section-head"><h2>Customers</h2></div><input id="customerSearch" placeholder="নাম / মোবাইল / Device ID দিয়ে খুঁজুন"><div id="customerList" class="list"></div></section>
-   <section id="clients" class="tabPane hidden"><div class="section-head"><h2>Clients</h2><span class="pill wait">Live status unavailable</span></div><p class="sub">Router Adapter যুক্ত না হওয়া পর্যন্ত Live Connected/Disconnected অবস্থা পাওয়া যাবে না।</p><input id="clientSearch" placeholder="নাম / মোবাইল / Device ID দিয়ে খুঁজুন"><div id="clientList" class="list"></div></section>
+   <section id="clients" class="tabPane hidden"><div class="section-head"><h2>Clients</h2><span class="pill wait" id="clientsRouterBadge">Router status যাচাই হচ্ছে…</span></div><p class="sub">Cloud-এ নিবন্ধিত গ্রাহক/ডিভাইসের তালিকা। Router heartbeat Online হলেও প্রতি ডিভাইসের Live Connected/Disconnected অবস্থা দেখাতে আলাদা client telemetry প্রয়োজন।</p><input id="clientSearch" placeholder="নাম / মোবাইল / Device ID দিয়ে খুঁজুন"><div id="clientList" class="list"></div></section>
    <section id="allowed" class="tabPane hidden"><div class="section-head"><h2>Allowed Devices</h2></div><div class="empty">Allowed Device নিয়ন্ত্রণ Router Adapter যুক্ত হওয়ার পর চালু হবে।</div></section>
    <section id="insights" class="tabPane hidden"><div class="section-head"><h2>Insights</h2></div><div class="empty">Router-এর Live Traffic ও Resource Data সংযুক্ত হলে এখানে Insights দেখানো হবে।</div></section>
    <section id="internet" class="tabPane hidden"><div class="section-head"><h2>Internet</h2></div><div class="empty">Internet WAN Control Router Adapter যুক্ত হওয়ার পর চালু হবে।</div></section>
@@ -139,7 +140,7 @@ $('routerList')?.addEventListener('click',async e=>{
  if(!confirm('এই Router-এর API Key বন্ধ করবেন?'))return; b.disabled=true;
  try{await api('/api/admin/routers/revoke',{method:'POST',body:JSON.stringify({routerId:b.dataset.revokeRouter})});msg('Router Key বন্ধ করা হয়েছে');await loadRouters()}catch(err){msg(err.message);b.disabled=false}
 });
-async function checkSession(){try{const s=await api('/api/admin/session');if(s.authenticated){showApp();await loadData();await loadSystemStatus();await loadMessages()}else showLogin()}catch{showLogin()}}
+async function checkSession(){try{const s=await api('/api/admin/session');if(s.authenticated){showApp();await loadData();await loadSystemStatus();await loadRouterStatus();await loadRouters();await loadMessages()}else showLogin()}catch{showLogin()}}
 async function loadData(){try{const d=await api('/api/admin/all-data');data=d;$('sPending').textContent=d.stats.pending;$('sIncome').textContent=money(d.stats.monthlyIncome);$('sApproved').textContent=d.stats.approved;$('sCustomers').textContent=d.stats.totalCustomers;renderAll()}catch(e){msg(e.message)}}
 function renderAll(){renderPayments();renderPackages();renderVouchers();renderCustomers();renderClients();$('voucherPackage').innerHTML=data.packages.filter(p=>p.is_active).map(p=>`<option value="${esc(p.id)}">${esc(p.name)} — ${money(p.price)}</option>`).join('')}
 function statusPill(s){let cls=s==='APPROVED'||s==='ACTIVE'?'good':s==='REJECTED'||s==='EXPIRED'?'bad':'wait';return `<span class="pill ${cls}">${esc(s||'UNKNOWN')}</span>`}
@@ -148,6 +149,27 @@ function renderPackages(){const el=$('packageList');el.innerHTML=data.packages.m
 function renderVouchers(){const el=$('voucherList');el.innerHTML=data.vouchers.map(v=>`<article class="item"><div><strong>${esc(v.voucherCode)}</strong><div class="meta">${esc(v.package?.name||'')} · ${date(v.createdAt)}</div><div class="meta">Device: ${esc(v.deviceId||'এখনো বরাদ্দ হয়নি')}</div><div style="margin-top:6px">${statusPill(v.status)}</div></div><button class="secondary" data-copy="${esc(v.voucherCode)}">কপি</button></article>`).join('')||'<div class="empty">কোনো ভাউচার নেই</div>'}
 function renderCustomers(){const q=$('customerSearch').value.toLowerCase();const rows=data.customers.filter(c=>[c.name,c.phone,c.deviceId,c.customerId].some(x=>String(x||'').toLowerCase().includes(q)));$('customerList').innerHTML=rows.map(c=>`<article class="item"><div><strong>${esc(c.name||'নাম নেই')}</strong><div class="meta">মোবাইল: ${esc(c.phone||'—')} · ${esc(c.deviceModel||'')}</div><div class="meta">Device: ${esc(c.deviceId)} · ${date(c.createdAt)}</div></div></article>`).join('')||'<div class="empty">কাস্টমার পাওয়া যায়নি</div>'}
 function renderClients(){const q=$('clientSearch').value.toLowerCase();const rows=data.customers.filter(c=>[c.name,c.phone,c.deviceId,c.deviceModel].some(x=>String(x||'').toLowerCase().includes(q)));$('clientList').innerHTML=rows.map(c=>`<article class="item"><div><strong>${esc(c.deviceModel||'Registered device')}</strong><div class="meta">${esc(c.name||'নাম নেই')} · ${esc(c.phone||'—')}</div><div class="meta">Device ID: ${esc(c.deviceId)}</div><div class="meta">রেজিস্ট্রেশন: ${date(c.createdAt)}</div></div><span class="pill wait">Live status অজানা</span></article>`).join('')||'<div class="empty">নিবন্ধিত ডিভাইস পাওয়া যায়নি</div>'}
+async function loadRouterStatus(){
+ const overview=$('routerOverviewBadge'), network=$('routerNetworkBadge'), clients=$('clientsRouterBadge'), summary=$('routerSummary');
+ try{
+  const r=await api('/api/admin/router/status');
+  const online=!!r.connected;
+  const label=online?`Router Online (${r.online}/${r.total})`:`Router Offline (${r.online||0}/${r.total||0})`;
+  const cls=online?'good':'wait';
+  if(overview){overview.className=`pill ${cls}`;overview.textContent=label;}
+  if(network){network.className=`pill ${cls}`;network.textContent=online?'Router সংযুক্ত':'Router সংযোগ নেই';}
+  if(clients){clients.className=`pill ${cls}`;clients.textContent=online?'Router Online · Client live data নেই':'Router Offline';}
+  if(summary){
+   const rows=Array.isArray(r.routers)?r.routers:[];
+   summary.innerHTML=rows.length?rows.map(x=>`<article class="item"><div><strong>${esc(x.name||'Helmet Gallery Router')}</strong><div class="meta">Router ID: ${esc(x.router_id||'—')}</div><div class="meta">শেষ Heartbeat: ${date(x.last_seen_at)}</div></div><span class="pill ${x.status==='ONLINE'&&online?'good':'wait'}">${esc(x.status||'UNKNOWN')}</span></article>`).join(''):`<div class="empty">Cloud-এ কোনো Active Router পাওয়া যায়নি। Router Connector-এর Heartbeat পরীক্ষা করতে হবে।</div>`;
+  }
+ }catch(e){
+  if(overview){overview.className='pill bad';overview.textContent='Router status error';}
+  if(network){network.className='pill bad';network.textContent='Status API Error';}
+  if(clients){clients.className='pill wait';clients.textContent='Router status অজানা';}
+  if(summary)summary.innerHTML=`<div class="notice">Router status পাওয়া যায়নি: ${esc(e.message)}</div>`;
+ }
+}
 async function loadSystemStatus(){try{const s=await api('/api/admin/system/status');const rows=[['Server',s.server],['Database',s.database],['Telegram',s.telegram],['Router',s.router],['Node.js',s.node]];$('systemStatus').innerHTML=rows.map(([k,v])=>`<article class="item"><strong>${esc(k)}</strong><span class="pill ${v==='ONLINE'||v==='CONFIGURED'?'good':v==='NOT_CONFIGURED'||v==='NOT_CONNECTED'?'wait':'bad'}">${esc(v)}</span></article>`).join('')}catch(e){$('systemStatus').innerHTML=`<div class="notice">${esc(e.message)}</div>`}}
 async function loadMessages(){const el=$('messageList');if(!el)return;el.innerHTML='<div class="empty">মেসেজ লোড হচ্ছে…</div>';try{const r=await api('/api/admin/messages');messageRows=r.messages||[];if(!messageRows.length){el.innerHTML='<div class="empty">এখনো কোনো মেসেজ নেই</div>';return}el.innerHTML=messageRows.map(m=>`<article class="item"><div style="min-width:0;flex:1"><div class="row"><strong>${esc(m.customerName||'গ্রাহক')} · ${esc(m.sender)}</strong><span class="pill ${m.sender==='ADMIN'?'good':'wait'}">${esc(m.sender)}</span></div><div class="meta">Device ID: ${esc(m.deviceId)} · ${esc(m.customerPhone||'—')}</div><div style="margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere">${esc(m.message)}</div><div class="meta">${date(m.createdAt)}</div></div><button class="secondary" data-reply-device="${esc(m.deviceId)}">উত্তর দিন</button></article>`).join('')}catch(e){el.innerHTML=`<div class="notice">${esc(e.message)}</div>`}}
 $('refreshMessagesBtn')?.addEventListener('click',loadMessages);
@@ -178,11 +200,11 @@ $('loginForm').addEventListener('submit',async e=>{
     const result=await r.json().catch(()=>({}));
     if(r.status===429&&result.retryAfterMs){startLoginCountdown(result.retryAfterMs);return}
     if(!r.ok||result.success===false)throw Error(result.message||'লগইন সফল হয়নি');
-    showApp();await loadData();await loadSystemStatus();await loadMessages();
+    showApp();await loadData();await loadSystemStatus();await loadRouterStatus();await loadRouters();await loadMessages();
   }catch(err){$('loginMsg').textContent=err.message;$('loginMsg').classList.remove('hidden')}
 });
 $('logoutBtn').onclick=async()=>{try{await api('/api/admin/logout',{method:'POST',body:'{}'})}catch{}document.body.classList.remove('drawer-open');showLogin()};
-$('refreshBtn').onclick=async()=>{await loadData();await loadSystemStatus()};
+$('refreshBtn').onclick=async()=>{await loadData();await loadSystemStatus();await loadRouterStatus();await loadRouters();await loadMessages();msg('ডেটা আপডেট হয়েছে')};
 function openTab(tab){
  const pane=$(tab);if(!pane)return; if(tab==='messages')loadMessages(); if(tab==='router')loadRouters();
  document.querySelectorAll('.tabPane').forEach(x=>x.classList.toggle('hidden',x.id!==tab));
@@ -206,4 +228,5 @@ $('newVoucherForm').onsubmit=async e=>{e.preventDefault();try{const r=await api(
 $('voucherList').onclick=e=>{const b=e.target.closest('button[data-copy]');if(b)navigator.clipboard?.writeText(b.dataset.copy).then(()=>msg('কোড কপি হয়েছে')).catch(()=>msg('কপি করা যায়নি'))};
 $('customerSearch').oninput=renderCustomers;$('clientSearch').oninput=renderClients;
 checkSession();
+setInterval(()=>{if(!$('appView')?.classList.contains('hidden')){loadRouterStatus();loadSystemStatus();}},30000);
 </script></body></html>
