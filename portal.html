@@ -209,11 +209,13 @@ body{margin:0;min-height:100vh;color:var(--text);font-family:Arial,"Noto Sans Be
 
 <script>
 const urlParams=new URLSearchParams(window.location.search);
-const clientMac=(urlParams.get('clientmac')||urlParams.get('mac')||'').trim().toLowerCase();
+const fasContext=window.HG_FAS_CONTEXT||{};
+const clientMac=(fasContext.clientMac||urlParams.get('clientmac')||urlParams.get('mac')||'').trim().toLowerCase();
 const cudyMac=clientMac;
 const uamIp=urlParams.get('uamip')||'10.1.30.1';
 const uamPort=urlParams.get('uamport')||'3990';
-const routerName=urlParams.get('router')||'Cudy-M1300';
+const routerName=fasContext.routerName||urlParams.get('router')||'Helmet Gallery';
+const fasTicket=fasContext.fasTicket||'';
 function getDeviceId(){if(clientMac&&/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(clientMac)){localStorage.setItem('hg_device_id',clientMac.toUpperCase());return clientMac.toUpperCase()}let saved=localStorage.getItem('hg_device_id');if(!saved){saved='DEV-'+Math.random().toString(36).substring(2,10).toUpperCase();localStorage.setItem('hg_device_id',saved)}return saved}
 const deviceId=getDeviceId();
 document.getElementById('deviceTag').innerText='ডিভাইস ID: '+deviceId;
@@ -231,7 +233,21 @@ function showPaymentWaiting(msg){document.getElementById('paymentFormArea').clas
 function startPaymentPolling(){if(statusTimer)clearInterval(statusTimer);statusTimer=setInterval(async()=>{if(!activePaymentId)return;const res=await fetch(`/api/payment/status?paymentId=${encodeURIComponent(activePaymentId)}`);const data=await res.json();if(data.success&&data.payment){if(data.payment.status==='APPROVED'&&data.voucher){clearInterval(statusTimer);localStorage.removeItem('hg_pending_payment');showApprovedVoucher(data.voucher.voucherCode)}else if(data.payment.status==='REJECTED'){clearInterval(statusTimer);localStorage.removeItem('hg_pending_payment');const box=document.getElementById('paymentStatusMsg');box.className='message show error';box.innerText='❌ দুঃখিত! আপনার পেমেন্ট রিকোয়েস্টটি বাতিল (Reject) করা হয়েছে।';document.getElementById('paymentResetBtn').classList.remove('hidden')}}},5000)}
 function showApprovedVoucher(code){activeVoucherCode=code;document.getElementById('paymentFormArea').classList.add('hidden');document.getElementById('paymentStatusArea').classList.remove('hidden');const box=document.getElementById('paymentStatusMsg');box.className='message show success';box.innerText='🎉 অভিনন্দন! আপনার পেমেন্ট অনুমোদিত হয়েছে।';document.getElementById('assignedVoucherCode').innerText=code;document.getElementById('approvedVoucherBox').classList.remove('hidden')}
 function resetPaymentBox(){document.getElementById('paymentStatusArea').classList.add('hidden');document.getElementById('approvedVoucherBox').classList.add('hidden');document.getElementById('paymentResetBtn').classList.add('hidden');document.getElementById('paymentFormArea').classList.remove('hidden');document.getElementById('trxIdInput').value=''}
-function connectRouterInternet(){if(!activeVoucherCode)return alert('ভাউচার কোড পাওয়া যায়নি');if(!clientMac||!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(clientMac))return alert('রাউটার থেকে Client MAC পাওয়া যায়নি। Wi-Fi বন্ধ করে আবার সংযোগ দিন।');if(!/^https?:$/.test(location.protocol))return alert('Portal origin সঠিক নয়');window.location.href=`http://${uamIp}:${uamPort}/logon?username=${encodeURIComponent(activeVoucherCode)}&password=${encodeURIComponent(activeVoucherCode)}`}
+async function connectRouterInternet(){
+ if(!activeVoucherCode)return alert('ভাউচার কোড পাওয়া যায়নি');
+ if(!clientMac||!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(clientMac))return alert('রাউটার থেকে Client MAC পাওয়া যায়নি। Wi-Fi বন্ধ করে আবার সংযোগ দিন।');
+ if(!fasTicket)return alert('Cloud FAS session পাওয়া যায়নি। Wi-Fi বন্ধ করে আবার সংযোগ দিন।');
+ const verify=await fetch('/api/voucher/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({voucherCode:activeVoucherCode,deviceId})});
+ const verified=await verify.json();
+ if(!verified.success)return alert(verified.message||'ভাউচার যাচাই করা যায়নি');
+ const res=await fetch('/api/fas/authorize',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({voucherCode:activeVoucherCode,deviceId,fasTicket})});
+ const data=await res.json();
+ if(!data.success)return alert(data.message||'Cloud authorization failed');
+ const box=document.getElementById('voucherResultMsg');
+ if(box){box.className='message show success';box.innerText='🎉 Cloud অনুমোদন সফল। কয়েক সেকেন্ডের মধ্যে ইন্টারনেট চালু হবে।';}
+ const pbox=document.getElementById('paymentStatusMsg');
+ if(pbox){pbox.className='message show success';pbox.innerText='🎉 Cloud অনুমোদন সফল। ইন্টারনেট চালু হচ্ছে।';}
+}
 function toggleChat(){const c=document.getElementById('chatContainer');c.classList.toggle('hidden');if(!c.classList.contains('hidden')){loadChatMessages();if(!chatTimer)chatTimer=setInterval(loadChatMessages,4000)}}
 async function loadChatMessages(){const res=await fetch(`/api/chat/messages?deviceId=${encodeURIComponent(deviceId)}`);const data=await res.json();if(data.success){const box=document.getElementById('chatMessages');box.innerHTML=data.messages.length?'':'<p style="font-size:12px;color:#94a3b8;text-align:center;">অ্যাডমিনকে যেকোনো প্রশ্ন লিখুন...</p>';data.messages.forEach(m=>{const div=document.createElement('div');div.className=m.sender==='CUSTOMER'?'msg-cust':'msg-admin';const span=document.createElement('span');span.textContent=m.message;div.appendChild(span);box.appendChild(div)});box.scrollTop=box.scrollHeight}}
 async function sendChatMessage(){const input=document.getElementById('chatInput'),message=input.value.trim();if(!message)return;input.value='';await fetch('/api/chat/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({deviceId,message})});loadChatMessages()}

@@ -14,6 +14,9 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SESSION_SECRET = process.env.SESSION_SECRET || '';
 const NODE_ENV = process.env.NODE_ENV || 'development';
 const ROUTER_KEY_PEPPER = process.env.ROUTER_KEY_PEPPER || '';
+const OPENNDS_FAS_KEY = process.env.OPENNDS_FAS_KEY || '';
+const FAS_UPLOAD_RATE = Number(process.env.OPENNDS_UPLOAD_RATE_KBPS || 7000);
+const FAS_DOWNLOAD_RATE = Number(process.env.OPENNDS_DOWNLOAD_RATE_KBPS || 7000);
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const sessions = new Map();
 const loginAttempts = new Map();
@@ -341,6 +344,80 @@ async function authenticateRouter(req) {
   if (result.error) throw result.error;
   return result.data || null;
 }
+
+function parseFasPayload(encoded) {
+  let decoded;
+  try { decoded = Buffer.from(String(encoded || ''), 'base64').toString('utf8'); } catch { return null; }
+  if (!decoded || decoded.length > 12000) return null;
+  const out = {};
+  for (const item of decoded.split(', ')) {
+    const i = item.indexOf('=');
+    if (i > 0) out[item.slice(0, i).trim()] = item.slice(i + 1).trim();
+  }
+  return out;
+}
+function fasTicket(payload) {
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', OPENNDS_FAS_KEY).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+function verifyFasTicket(ticket) {
+  if (!OPENNDS_FAS_KEY || OPENNDS_FAS_KEY.length < 32) return null;
+  const parts = String(ticket || '').split('.');
+  if (parts.length !== 2) return null;
+  const expected = crypto.createHmac('sha256', OPENNDS_FAS_KEY).update(parts[0]).digest();
+  let supplied;
+  try { supplied = Buffer.from(parts[1], 'base64url'); } catch { return null; }
+  if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) return null;
+  try {
+    const p = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+    if (!p.exp || p.exp < Date.now() || !p.routerId || !p.gatewayHash || !p.rhid || !p.deviceId) return null;
+    return p;
+  } catch { return null; }
+}
+function fasAuthList(rows) {
+  return ['*', ...rows.map(r => encodeURIComponent(r.auth_line))].join(' ');
+}
+async function handleFasAuthmon(url, res) {
+  const action = String(url.searchParams.get('auth_get') || '');
+  const gatewayHash = String(url.searchParams.get('gatewayhash') || '');
+  if (!/^[a-f0-9]{64}$/i.test(gatewayHash)) return res.end('');
+  if (action === 'deauthed' || action === 'custom') return res.end('ack');
+  if (action === 'clear') {
+    const d = await supabase.from('router_fas_auth_queue').delete().eq('gateway_hash', gatewayHash);
+    if (d.error) throw d.error;
+    return res.end('ack');
+  }
+  if (action === 'view') {
+    const payload = String(url.searchParams.get('payload') || '');
+    let ack = '';
+    try { ack = Buffer.from(payload, 'base64').toString('utf8'); } catch {}
+    if (ack && ack !== 'none') {
+      const accepted = ack.split(/\r?\n/).map(x => x.replace(/^\*\s*/, '').trim()).filter(Boolean);
+      for (const item of accepted) {
+        let line = item;
+        try { line = decodeURIComponent(item); } catch {}
+        const rhid = line.split(/\s+/)[0];
+        if (/^[a-f0-9]{64}$/i.test(rhid)) {
+          const d = await supabase.from('router_fas_auth_queue').delete().eq('gateway_hash', gatewayHash).eq('rhid', rhid);
+          if (d.error) throw d.error;
+        }
+      }
+      return res.end('ack');
+    }
+  } else if (action !== 'list') {
+    return res.end('');
+  }
+  const q = await supabase.from('router_fas_auth_queue').select('rhid,auth_line').eq('gateway_hash', gatewayHash).order('created_at', { ascending: true }).limit(100);
+  if (q.error) throw q.error;
+  const result = fasAuthList(q.data || []);
+  if (action === 'list' && q.data?.length) {
+    const d = await supabase.from('router_fas_auth_queue').delete().eq('gateway_hash', gatewayHash);
+    if (d.error) throw d.error;
+  }
+  return res.end(result);
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const p = url.pathname;
@@ -348,6 +425,74 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.method === 'GET' && p === '/health') {
       return json(res, 200, { success: true, service: 'helmet-gallery-v2', time: new Date().toISOString() });
+    }
+
+    // Remote openNDS FAS (secure level 4 / HTTPS + Authmon).
+    if (req.method === 'GET' && p === '/nds/fas-hid-https') {
+      if (url.searchParams.has('auth_get')) {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        return await handleFasAuthmon(url, res);
+      }
+      if (!OPENNDS_FAS_KEY || OPENNDS_FAS_KEY.length < 32)
+        return json(res, 503, { success: false, message: 'OPENNDS_FAS_KEY is not configured' });
+      const nds = parseFasPayload(url.searchParams.get('fas'));
+      const mac = String(nds?.clientmac || '').trim().toLowerCase();
+      const routerId = String(nds?.router_id || '').trim();
+      const gatewayName = String(nds?.gatewayname || '').trim();
+      const hid = String(nds?.hid || '').trim();
+      if (!nds || !/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(mac) || !/^HG-[A-F0-9]{12}$/.test(routerId) || !gatewayName || !/^[a-f0-9]{64}$/i.test(hid))
+        return json(res, 400, { success: false, message: 'Invalid OpenNDS FAS request' });
+      const router = await supabase.from('routers').select('router_id,name,is_active').eq('router_id', routerId).eq('is_active', true).maybeSingle();
+      if (router.error) throw router.error;
+      if (!router.data) return json(res, 403, { success: false, message: 'Router is inactive or unknown' });
+      const gatewayHash = crypto.createHash('sha256').update(gatewayName.trim()).digest('hex');
+      const mapping = await supabase.from('router_fas_gateways').upsert({
+        gateway_hash: gatewayHash, router_id: routerId, updated_at: new Date().toISOString()
+      }, { onConflict: 'gateway_hash' });
+      if (mapping.error) throw mapping.error;
+      const rhid = crypto.createHash('sha256').update(hid + OPENNDS_FAS_KEY).digest('hex');
+      const ticket = fasTicket({
+        routerId, gatewayHash, rhid, deviceId: mac.toUpperCase(),
+        gatewayName, exp: Date.now() + 3 * 60 * 60 * 1000
+      });
+      const portalFile = await fs.promises.readFile(path.join(__dirname, 'portal.html'), 'utf8');
+      const context = { clientMac: mac, routerName: router.data.name || gatewayName, fasTicket: ticket };
+      const injection = `<script>window.HG_FAS_CONTEXT=${JSON.stringify(context).replace(/</g, '\\u003c')};</script>\n`;
+      const page = portalFile.replace('<script>\nconst urlParams', injection + '<script>\nconst urlParams');
+      if (page === portalFile) return json(res, 500, { success: false, message: 'Cloud portal bootstrap point missing' });
+      return html(res, 200, page);
+    }
+
+    if (req.method === 'POST' && p === '/api/fas/authorize') {
+      const body = await readBody(req, 12 * 1024);
+      const ticket = verifyFasTicket(body.fasTicket);
+      if (!ticket) return json(res, 401, { success: false, message: 'FAS session expired. Reconnect to Wi-Fi.' });
+      const code = String(body.voucherCode || '').trim().toUpperCase();
+      const deviceId = String(body.deviceId || '').trim().toUpperCase();
+      if (!/^[A-Z0-9_-]{4,32}$/.test(code) || deviceId !== ticket.deviceId)
+        return json(res, 400, { success: false, message: 'Voucher or device validation failed' });
+      const vres = await supabase.from('vouchers').select('voucher_code,device_id,status,activated_at,expires_at,minutes')
+        .eq('voucher_code', code).maybeSingle();
+      if (vres.error) throw vres.error;
+      const voucher = vres.data;
+      if (!voucher || String(voucher.device_id || '').toUpperCase() !== deviceId || voucher.status !== 'USED' || !voucher.activated_at || !voucher.expires_at)
+        return json(res, 403, { success: false, message: 'Voucher is not active for this device' });
+      const remaining = Math.floor((new Date(voucher.expires_at).getTime() - Date.now()) / 1000);
+      if (!Number.isFinite(remaining) || remaining <= 0)
+        return json(res, 403, { success: false, message: 'Voucher expired' });
+      const sessionMinutes = Math.floor(remaining / 60);
+      if (sessionMinutes < 1) return json(res, 403, { success: false, message: 'Voucher has less than one minute remaining' });
+      const routerCheck = await supabase.from('routers').select('router_id').eq('router_id', ticket.routerId).eq('is_active', true).maybeSingle();
+      if (routerCheck.error) throw routerCheck.error;
+      if (!routerCheck.data) return json(res, 403, { success: false, message: 'Router is inactive' });
+      const custom = Buffer.from('cloud_fas=1').toString('base64');
+      const authLine = `${ticket.rhid} ${sessionMinutes} ${Number.isFinite(FAS_UPLOAD_RATE) ? FAS_UPLOAD_RATE : 7000} ${Number.isFinite(FAS_DOWNLOAD_RATE) ? FAS_DOWNLOAD_RATE : 7000} 0 0 ${custom}`;
+      const inserted = await supabase.from('router_fas_auth_queue').upsert({
+        gateway_hash: ticket.gatewayHash, router_id: ticket.routerId,
+        rhid: ticket.rhid, auth_line: authLine, created_at: new Date().toISOString()
+      }, { onConflict: 'gateway_hash,rhid' }).select('rhid').single();
+      if (inserted.error) throw inserted.error;
+      return json(res, 200, { success: true, message: 'Cloud approval accepted. Internet access is being enabled.', sessionMinutes });
     }
     // Router connector API: per-router bearer key; no Supabase credentials on device.
     if (req.method === 'POST' && p === '/api/router/v1/heartbeat') {
