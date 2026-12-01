@@ -298,9 +298,14 @@ async function adminAllData() {
       todayIncome: today.reduce((n, p) => n + Number(p.price || 0), 0)
     },
     payments: payments.map(formatPayment),
-    customers: customers.map(formatCustomer),
+    customers: customers.map(c => ({
+      ...formatCustomer(c),
+      packages: vouchers
+        .filter(v => v.device_id && String(v.device_id).toLowerCase() === String(c.device_id || '').toLowerCase())
+        .map(formatVoucher)
+    })),
     vouchers: vouchers.map(formatVoucher),
-    packages
+    packages: packages.length ? packages : fallbackPackages.map(p => ({ ...p, is_active: true }))
   };
 }
 async function pollTelegram() {
@@ -539,14 +544,21 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/router/v1/telemetry') {
       const router = await authenticateRouter(req);
       if (!router) return json(res, 401, { success: false, message: 'Router authentication failed' });
-      const body = await readBody(req, 8 * 1024);
+      const body = await readBody(req, 64 * 1024);
       const n = (v, max = 1e12) => { const x = Number(v); return Number.isFinite(x) && x >= 0 && x <= max ? x : null; };
+      const cleanText = (v, max = 100) => String(v || '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, max);
+      const clients = Array.isArray(body.clients) ? body.clients.slice(0, 256).map(c => ({
+        ip: cleanText(c.ip, 45), mac: cleanText(c.mac, 17).toLowerCase(),
+        client_type: cleanText(c.client_type, 32), state: cleanText(c.state, 32),
+        session_start: cleanText(c.session_start, 64), session_end: cleanText(c.session_end, 64),
+        download_kb: n(c.download_kb, 1e12), upload_kb: n(c.upload_kb, 1e12)
+      })).filter(c => /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(c.mac)) : [];
       const telemetry = {
         cpu_percent: n(body.cpu_percent, 100), memory_percent: n(body.memory_percent, 100),
         memory_used_mb: n(body.memory_used_mb, 1e7), memory_total_mb: n(body.memory_total_mb, 1e7),
-        connected_clients: n(body.connected_clients, 10000), uptime_seconds: n(body.uptime_seconds, 1e10),
+        connected_clients: clients.length, uptime_seconds: n(body.uptime_seconds, 1e10),
         rx_kbps: n(body.rx_kbps, 1e9), tx_kbps: n(body.tx_kbps, 1e9),
-        updated_at: new Date().toISOString()
+        clients, updated_at: new Date().toISOString()
       };
       const update = await supabase.from('routers').update({ telemetry, last_seen_at: telemetry.updated_at, status: 'ONLINE' })
         .eq('id', router.id).select('router_id,last_seen_at,status').single();
@@ -928,8 +940,16 @@ const server = http.createServer(async (req, res) => {
         if (result.error) throw result.error;
         const active = (result.data || []).filter(r => r.is_active);
         const online = active.filter(r => r.last_seen_at && Date.now() - new Date(r.last_seen_at).getTime() < 120000);
+        const routers = active.map(r => {
+          const fresh = !!(r.last_seen_at && Date.now() - new Date(r.last_seen_at).getTime() < 120000);
+          return {
+            ...r, status: fresh ? 'ONLINE' : 'OFFLINE',
+            telemetry: r.telemetry && typeof r.telemetry === 'object' ? r.telemetry : {},
+            clients: fresh && Array.isArray(r.telemetry?.clients) ? r.telemetry.clients : []
+          };
+        });
         return json(res, 200, { success: true, connected: online.length > 0, adapter: 'openwrt',
-          total: active.length, online: online.length, routers: active });
+          total: active.length, online: online.length, routers });
       }
       if (req.method === 'GET' && p === '/api/admin/system/status') {
         let database = 'OFFLINE';
