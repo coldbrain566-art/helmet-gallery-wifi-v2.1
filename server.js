@@ -161,7 +161,7 @@ function formatPayment(r) {
 function formatVoucher(r) {
   return r ? {
     voucherCode: r.voucher_code, paymentId: r.payment_id, deviceId: r.device_id,
-    package: { id: r.package_id, name: r.package_name, minutes: r.minutes, price: Number(r.price || 0) },
+    package: { id: r.package_id, name: r.package_name, minutes: r.minutes, price: r.price },
     status: r.status, createdAt: r.created_at,
     activatedAt: r.activated_at || null, expiresAt: r.expires_at || null
   } : null;
@@ -216,7 +216,6 @@ async function createVoucherForPayment(payment) {
       package_id: payment.package_id,
       package_name: payment.package_name,
       minutes: payment.minutes,
-      price: Number(payment.price || 0),
       status: 'ACTIVE'
     };
     const { data, error } = await supabase.from('vouchers').insert(row).select().single();
@@ -268,49 +267,58 @@ function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 async function adminAllData() {
-  const [payRes, custRes, vouchRes, pkgRes] = await Promise.all([
+  const [payRes, vouchRes, pkgRes] = await Promise.all([
     supabase.from('payments').select('*').order('created_at', { ascending: false }).limit(500),
-    supabase.from('customers').select('*').order('created_at', { ascending: false }).limit(500),
     supabase.from('vouchers').select('*').order('created_at', { ascending: false }).limit(1000),
     supabase.from('packages').select('*').order('price', { ascending: true })
   ]);
-  for (const r of [payRes, custRes, vouchRes, pkgRes]) if (r.error) throw r.error;
-  const payments = payRes.data || [], customers = custRes.data || [];
+  for (const r of [payRes, vouchRes, pkgRes]) if (r.error) throw r.error;
+
+  // Load every registered customer in stable pages; do not filter by voucher status.
+  const customers = [];
+  const customerPageSize = 1000;
+  for (let from = 0; ; from += customerPageSize) {
+    const { data: page, error } = await supabase.from('customers')
+      .select('*').order('created_at', { ascending: false }).range(from, from + customerPageSize - 1);
+    if (error) throw error;
+    customers.push(...(page || []));
+    if (!page || page.length < customerPageSize) break;
+  }
+
+  const payments = payRes.data || [];
   const vouchers = vouchRes.data || [], packages = pkgRes.data || [];
   const now = new Date();
   const approved = payments.filter(p => p.status === 'APPROVED');
-  // Paid vouchers earn on payment approval. Manual vouchers earn only once on first activation.
-  const manualActivated = vouchers.filter(v => String(v.payment_id || '').startsWith('MANUAL-') && v.activated_at && ['USED','EXPIRED'].includes(String(v.status || '').toUpperCase()));
-  const incomeRows = [
-    ...approved.map(p => ({ kind: 'PAYMENT', paymentId: p.payment_id, deviceId: p.device_id, package: {name:p.package_name, price:Number(p.price||0)}, status:'APPROVED', createdAt:p.approved_at || p.created_at, approvedAt:p.approved_at || p.created_at })),
-    ...manualActivated.map(v => ({ kind:'MANUAL_VOUCHER', paymentId:v.payment_id, voucherCode:v.voucher_code, deviceId:v.device_id, package:{name:v.package_name,price:Number(v.price||0)}, status:'ACTIVATED', createdAt:v.activated_at, approvedAt:v.activated_at, activatedAt:v.activated_at }))
-  ];
-  const inMonth = incomeRows.filter(x => { const d=new Date(x.createdAt); return d.getMonth()===now.getMonth() && d.getFullYear()===now.getFullYear(); });
-  const today = incomeRows.filter(x => new Date(x.createdAt).toDateString()===now.toDateString());
-  const activeDeviceIds = new Set(vouchers.filter(v => ['USED','ACTIVE'].includes(String(v.status||'').toUpperCase()) && v.activated_at && (!v.expires_at || new Date(v.expires_at)>now) && v.device_id).map(v=>String(v.device_id).toLowerCase()));
-  const activeCustomers = customers.filter(c => activeDeviceIds.has(String(c.device_id||'').toLowerCase()));
+  const inMonth = approved.filter(p => {
+    const d = new Date(p.approved_at || p.created_at);
+    return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+  });
+  const today = approved.filter(p => new Date(p.approved_at || p.created_at).toDateString() === now.toDateString());
   return {
     success: true,
     stats: {
       pending: payments.filter(p => p.status === 'PENDING').length,
       approved: approved.length,
       rejected: payments.filter(p => p.status === 'REJECTED').length,
-      totalCustomers: activeCustomers.length, activeCustomers: activeCustomers.length,
+      totalCustomers: customers.length,
       totalVouchers: vouchers.length,
       unusedVouchers: vouchers.filter(v => v.status === 'ACTIVE' && !v.activated_at).length,
       usedVouchers: vouchers.filter(v => v.status === 'USED').length,
       expiredVouchers: vouchers.filter(v => v.status === 'EXPIRED').length,
-      monthlyIncome: inMonth.reduce((n, x) => n + Number(x.package.price || 0), 0),
-      todayIncome: today.reduce((n, x) => n + Number(x.package.price || 0), 0),
-      totalIncome: incomeRows.reduce((n, x) => n + Number(x.package.price || 0), 0)
+      monthlyIncome: inMonth.reduce((n, p) => n + Number(p.price || 0), 0),
+      todayIncome: today.reduce((n, p) => n + Number(p.price || 0), 0)
     },
-    payments: payments.map(formatPayment), incomeRows,
-    customers: activeCustomers.map(c => ({ ...formatCustomer(c), packages: vouchers.filter(v => v.device_id && String(v.device_id).toLowerCase() === String(c.device_id || '').toLowerCase()).map(formatVoucher) })),
+    payments: payments.map(formatPayment),
+    customers: customers.map(c => ({
+      ...formatCustomer(c),
+      packages: vouchers
+        .filter(v => v.device_id && String(v.device_id).toLowerCase() === String(c.device_id || '').toLowerCase())
+        .map(formatVoucher)
+    })),
     vouchers: vouchers.map(formatVoucher),
     packages: packages.length ? packages : fallbackPackages.map(p => ({ ...p, is_active: true }))
   };
 }
-
 async function pollTelegram() {
   if (!TELEGRAM_BOT_TOKEN || telegramPollRunning) return;
   telegramPollRunning = true;
@@ -544,26 +552,6 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { success: true, router: update.data, serverTime: new Date().toISOString() });
     }
 
-    if (req.method === 'GET' && p === '/api/router/v1/commands') {
-      const router=await authenticateRouter(req);
-      if(!router) return json(res,401,{success:false,message:'Router authentication failed'});
-      const pending=await supabase.from('router_commands').select('id,command_type,payload').eq('router_id',router.router_id).eq('status','PENDING').order('created_at',{ascending:true}).limit(1).maybeSingle();
-      if(pending.error) throw pending.error;
-      if(!pending.data) return json(res,200,{success:true,command:null});
-      const claim=await supabase.from('router_commands').update({status:'RUNNING',updated_at:new Date().toISOString()}).eq('id',pending.data.id).eq('status','PENDING').select('id,command_type,payload').maybeSingle();
-      if(claim.error) throw claim.error;
-      return json(res,200,{success:true,command:claim.data||null});
-    }
-    if (req.method === 'POST' && p.startsWith('/api/router/v1/commands/') && p.endsWith('/result')) {
-      const router=await authenticateRouter(req);
-      if(!router) return json(res,401,{success:false,message:'Router authentication failed'});
-      const id=p.split('/')[5]; const body=await readBody(req,8192);
-      const status=body.success===true?'SUCCEEDED':'FAILED';
-      const result=await supabase.from('router_commands').update({status,result:{message:String(body.message||'').slice(0,300),details:body.details||{}},updated_at:new Date().toISOString()}).eq('id',id).eq('router_id',router.router_id).eq('status','RUNNING').select('id,status').maybeSingle();
-      if(result.error) throw result.error;
-      if(!result.data) return json(res,404,{success:false,message:'Command পাওয়া যায়নি'});
-      return json(res,200,{success:true,command:result.data});
-    }
     if (req.method === 'POST' && p === '/api/router/v1/telemetry') {
       const router = await authenticateRouter(req);
       if (!router) return json(res, 401, { success: false, message: 'Router authentication failed' });
@@ -581,7 +569,6 @@ const server = http.createServer(async (req, res) => {
         memory_used_mb: n(body.memory_used_mb, 1e7), memory_total_mb: n(body.memory_total_mb, 1e7),
         connected_clients: clients.length, uptime_seconds: n(body.uptime_seconds, 1e10),
         rx_kbps: n(body.rx_kbps, 1e9), tx_kbps: n(body.tx_kbps, 1e9),
-        wan_status: cleanText(body.wan_status, 160), wireless_summary: cleanText(body.wireless_summary, 320),
         clients, updated_at: new Date().toISOString()
       };
       const update = await supabase.from('routers').update({ telemetry, last_seen_at: telemetry.updated_at, status: 'ONLINE' })
@@ -946,44 +933,18 @@ const server = http.createServer(async (req, res) => {
         const body = await readBody(req);
         const pkgRes = await supabase.from('packages').select('*').eq('id', body.packageId).eq('is_active', true).maybeSingle();
         if (pkgRes.error) throw pkgRes.error;
-        const pkg = pkgRes.data || fallbackPackages.find(x => x.id === body.packageId);
+        const pkg = pkgRes.data;
         if (!pkg) return json(res, 400, { success: false, message: 'সক্রিয় প্যাকেজ নির্বাচন করুন' });
         const quantity = Number(body.quantity);
         if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) return json(res, 400, { success: false, message: 'একবারে ১-২০টি voucher তৈরি করা যাবে' });
         const rows = Array.from({ length: quantity }, () => ({
           voucher_code: createVoucherCode(), payment_id: createId('MANUAL'),
           device_id: null, package_id: pkg.id, package_name: pkg.name,
-          minutes: pkg.minutes, price: Number(pkg.price || 0), status: 'ACTIVE'
+          minutes: pkg.minutes, status: 'ACTIVE'
         }));
         const result = await supabase.from('vouchers').insert(rows).select();
         if (result.error) throw result.error;
         return json(res, 201, { success: true, vouchers: result.data.map(formatVoucher) });
-      }
-      if (req.method === 'POST' && p === '/api/admin/router/command') {
-        const body = await readBody(req, 8192);
-        const routerId = String(body.routerId || '').trim();
-        const type = String(body.type || '');
-        const allowed = ['wan_reconnect','guest_wifi_apply'];
-        if (!routerId || !allowed.includes(type)) return json(res,400,{success:false,message:'Router বা Command সঠিক নয়'});
-        const rr = await supabase.from('routers').select('router_id,is_active,last_seen_at').eq('router_id',routerId).maybeSingle();
-        if (rr.error) throw rr.error;
-        if (!rr.data || !rr.data.is_active || !rr.data.last_seen_at || Date.now()-new Date(rr.data.last_seen_at).getTime()>120000) return json(res,409,{success:false,message:'Router অনলাইন নেই'});
-        let payload={};
-        if (type==='guest_wifi_apply') {
-          const ssid=String(body.ssid||'').trim(), password=String(body.password||'');
-          if (ssid.length<1 || ssid.length>32 || /[\u0000-\u001f]/.test(ssid) || password.length<8 || password.length>63) return json(res,400,{success:false,message:'SSID ১-৩২ অক্ষর এবং Wi-Fi Password ৮-৬৩ অক্ষর হতে হবে'});
-          payload={ssid,password};
-        }
-        const cmd=await supabase.from('router_commands').insert({router_id:routerId,command_type:type,payload,status:'PENDING'}).select('id,status,created_at').single();
-        if (cmd.error) throw cmd.error;
-        return json(res,202,{success:true,command:cmd.data,message:'Command Router-এ পাঠানোর Queue-তে আছে'});
-      }
-      if (req.method === 'GET' && p === '/api/admin/router/commands') {
-        const routerId=String(url.searchParams.get('routerId')||'').trim();
-        if(!routerId) return json(res,400,{success:false,message:'Router ID প্রয়োজন'});
-        const rows=await supabase.from('router_commands').select('id,command_type,status,result,created_at,updated_at').eq('router_id',routerId).order('created_at',{ascending:false}).limit(20);
-        if(rows.error) throw rows.error;
-        return json(res,200,{success:true,commands:rows.data||[]});
       }
       if (req.method === 'GET' && p === '/api/admin/router/status') {
         const result = await supabase.from('routers').select('router_id,name,status,last_seen_at,is_active,telemetry');
