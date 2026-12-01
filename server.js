@@ -9,6 +9,8 @@ const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY;
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '';
+// Long polling must be enabled on exactly one Render instance.
+let TELEGRAM_POLLING_ENABLED = process.env.TELEGRAM_POLLING_ENABLED === 'true';
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME || '';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SESSION_SECRET = process.env.SESSION_SECRET || '';
@@ -192,6 +194,23 @@ async function telegram(method, payload = {}) {
     return null;
   }
 }
+function passwordHash(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const hash = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return { salt, hash };
+}
+async function getAdminCredential() {
+  const result = await supabase.from('admin_credentials').select('username,password_salt,password_hash').eq('id', 1).maybeSingle();
+  if (result.error) throw result.error;
+  return result.data || null;
+}
+async function verifyAdminPassword(username, password) {
+  if (String(username) !== ADMIN_USERNAME) return false;
+  const saved = await getAdminCredential();
+  if (!saved) return safeEqual(password, ADMIN_PASSWORD); // one-time bootstrap from Render env
+  const candidate = crypto.scryptSync(String(password), saved.password_salt, 64);
+  const expected = Buffer.from(saved.password_hash, 'hex');
+  return expected.length === candidate.length && crypto.timingSafeEqual(expected, candidate);
+}
 async function sendTelegramMessage(message, replyMarkup = null) {
   if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) return null;
   const payload = { chat_id: TELEGRAM_CHAT_ID, text: message, parse_mode: 'HTML' };
@@ -266,16 +285,21 @@ async function processPaymentDecision(paymentId, action) {
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
+async function fetchAllRows(table, orderColumn = 'created_at', ascending = false) {
+  const rows = [];
+  for (let offset = 0; ; offset += 1000) {
+    const result = await supabase.from(table).select('*').order(orderColumn, { ascending }).range(offset, offset + 999);
+    if (result.error) throw result.error;
+    const batch = result.data || [];
+    rows.push(...batch);
+    if (batch.length < 1000) break;
+  }
+  return rows;
+}
 async function adminAllData() {
-  const [payRes, custRes, vouchRes, pkgRes] = await Promise.all([
-    supabase.from('payments').select('*').order('created_at', { ascending: false }).limit(500),
-    supabase.from('customers').select('*').order('created_at', { ascending: false }).limit(500),
-    supabase.from('vouchers').select('*').order('created_at', { ascending: false }).limit(1000),
-    supabase.from('packages').select('*').order('price', { ascending: true })
+  const [payments, customers, vouchers, packages] = await Promise.all([
+    fetchAllRows('payments'), fetchAllRows('customers'), fetchAllRows('vouchers'), fetchAllRows('packages', 'price', true)
   ]);
-  for (const r of [payRes, custRes, vouchRes, pkgRes]) if (r.error) throw r.error;
-  const payments = payRes.data || [], customers = custRes.data || [];
-  const vouchers = vouchRes.data || [], packages = pkgRes.data || [];
   const now = new Date();
   const approved = payments.filter(p => p.status === 'APPROVED');
   const inMonth = approved.filter(p => {
@@ -309,13 +333,20 @@ async function adminAllData() {
   };
 }
 async function pollTelegram() {
-  if (!TELEGRAM_BOT_TOKEN || telegramPollRunning) return;
+  if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_POLLING_ENABLED || telegramPollRunning) return;
   telegramPollRunning = true;
   try {
     const response = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getUpdates?offset=${telegramOffset + 1}&timeout=15&allowed_updates=%5B%22message%22%2C%22callback_query%22%5D`, { signal: AbortSignal.timeout(20000) });
     const data = await response.json();
     if (!response.ok || !data.ok) {
-      console.error(`Telegram polling API: HTTP ${response.status}; code=${data.error_code || 'unknown'}; description=${String(data.description || 'unknown').slice(0, 240)}`);
+      const description = String(data.description || 'unknown').slice(0, 240);
+      console.error(`Telegram polling API: HTTP ${response.status}; code=${data.error_code || 'unknown'}; description=${description}`);
+      // Telegram 409 means another getUpdates poller owns this bot token.
+      // Stop this process instead of creating a permanent conflict loop.
+      if (Number(data.error_code) === 409) {
+        TELEGRAM_POLLING_ENABLED = false;
+        console.error('Telegram polling stopped: disable polling on all but one service instance.');
+      }
     }
     if (data.ok && Array.isArray(data.result)) {
       for (const update of data.result) {
@@ -352,7 +383,7 @@ async function pollTelegram() {
     console.error(`Telegram polling: ${error.message}; cause=${cause.code || cause.name || 'unknown'}; syscall=${cause.syscall || 'n/a'}; host=${cause.hostname || 'n/a'}`);
   } finally {
     telegramPollRunning = false;
-    setTimeout(pollTelegram, 3000);
+    if (TELEGRAM_POLLING_ENABLED) setTimeout(pollTelegram, 5000);
   }
 }
 
@@ -563,6 +594,14 @@ const server = http.createServer(async (req, res) => {
       const update = await supabase.from('routers').update({ telemetry, last_seen_at: telemetry.updated_at, status: 'ONLINE' })
         .eq('id', router.id).select('router_id,last_seen_at,status').single();
       if (update.error) throw update.error;
+      const bucket = new Date(Math.floor(Date.now() / 900000) * 900000).toISOString();
+      const history = await supabase.from('router_telemetry_history').upsert({
+        router_id: router.router_id, bucket_start: bucket,
+        cpu_percent: telemetry.cpu_percent, memory_percent: telemetry.memory_percent,
+        rx_kbps: telemetry.rx_kbps, tx_kbps: telemetry.tx_kbps,
+        connected_clients: telemetry.connected_clients, uptime_seconds: telemetry.uptime_seconds
+      }, { onConflict: 'router_id,bucket_start' });
+      if (history.error) throw history.error;
       return json(res, 200, { success: true, telemetryAt: telemetry.updated_at });
     }
 
@@ -627,7 +666,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (attempt.until && attempt.until <= Date.now()) attempt.until = 0;
       const body = await readBody(req, 10 * 1024);
-      const valid = safeEqual(body.username || '', ADMIN_USERNAME) && safeEqual(body.password || '', ADMIN_PASSWORD);
+      const valid = await verifyAdminPassword(body.username || '', body.password || '');
       if (!valid) {
         attempt.count += 1;
         if (attempt.count >= 3) {
@@ -657,6 +696,19 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/admin/session') {
       const session = getSession(req);
       return json(res, 200, { success: true, authenticated: !!session, username: session?.username || null });
+    }
+    if (req.method === 'POST' && p === '/api/admin/password/change') {
+      if (!requireAdmin(req, res)) return;
+      const body = await readBody(req, 10 * 1024);
+      const currentPassword = String(body.currentPassword || '');
+      const newPassword = String(body.newPassword || '');
+      if (newPassword.length < 12 || newPassword.length > 256) return json(res, 400, { success: false, message: 'নতুন Password কমপক্ষে ১২ অক্ষরের হতে হবে' });
+      if (!(await verifyAdminPassword(ADMIN_USERNAME, currentPassword))) return json(res, 401, { success: false, message: 'বর্তমান Password সঠিক নয়' });
+      const { salt, hash } = passwordHash(newPassword);
+      const saved = await supabase.from('admin_credentials').upsert({ id: 1, username: ADMIN_USERNAME, password_salt: salt, password_hash: hash, updated_at: new Date().toISOString() }, { onConflict: 'id' });
+      if (saved.error) throw saved.error;
+      sessions.clear();
+      return json(res, 200, { success: true, message: 'Password পরিবর্তন হয়েছে। নতুন Password দিয়ে আবার Login করুন।' }, { 'Set-Cookie': makeSessionCookie('', 0) });
     }
 
     // Public customer portal APIs
@@ -691,10 +743,10 @@ const server = http.createServer(async (req, res) => {
       const transactionId = String(body.transactionId || '').trim().toUpperCase();
       if (!deviceId || !packageId || !transactionId) return json(res, 400, { success: false, message: 'deviceId, package এবং Transaction ID দিন' });
       if (!/^[A-Z0-9-]{5,40}$/.test(transactionId)) return json(res, 400, { success: false, message: 'Transaction ID সঠিক নয়' });
-      const pkgRes = await supabase.from('packages').select('*').eq('id', packageId).eq('is_active', true).maybeSingle();
+      const pkgRes = await supabase.from('packages').select('*').eq('id', packageId).maybeSingle();
       if (pkgRes.error) throw pkgRes.error;
       const pkg = pkgRes.data || fallbackPackages.find(x => x.id === packageId);
-      if (!pkg) return json(res, 400, { success: false, message: 'প্যাকেজটি বর্তমানে চালু নেই' });
+      if (!pkg || pkg.is_active === false) return json(res, 400, { success: false, message: 'প্যাকেজটি বর্তমানে চালু নেই' });
       const dup = await supabase.from('payments').select('payment_id').eq('transaction_id', transactionId).maybeSingle();
       if (dup.error) throw dup.error;
       if (dup.data) return json(res, 409, { success: false, message: 'এই Transaction ID আগেই জমা হয়েছে' });
@@ -920,10 +972,13 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'POST' && p === '/api/admin/vouchers/create') {
         const body = await readBody(req);
-        const pkgRes = await supabase.from('packages').select('*').eq('id', body.packageId).eq('is_active', true).maybeSingle();
+        const packageId = String(body.packageId || '').trim();
+        const pkgRes = await supabase.from('packages').select('*').eq('id', packageId).maybeSingle();
         if (pkgRes.error) throw pkgRes.error;
-        const pkg = pkgRes.data;
-        if (!pkg) return json(res, 400, { success: false, message: 'সক্রিয় প্যাকেজ নির্বাচন করুন' });
+        // A DB row always takes precedence: inactive packages must never be
+        // re-enabled implicitly by the fallback catalogue.
+        const pkg = pkgRes.data || fallbackPackages.find(x => x.id === packageId) || null;
+        if (!pkg || pkg.is_active === false) return json(res, 400, { success: false, message: 'সক্রিয় প্যাকেজ নির্বাচন করুন' });
         const quantity = Number(body.quantity);
         if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) return json(res, 400, { success: false, message: 'একবারে ১-২০টি voucher তৈরি করা যাবে' });
         const rows = Array.from({ length: quantity }, () => ({
@@ -974,8 +1029,25 @@ const server = http.createServer(async (req, res) => {
           router, node: process.version });
       }
       if (req.method === 'GET' && p === '/api/admin/insights') {
-        const data = await adminAllData();
-        return json(res, 200, { success: true, stats: data.stats });
+        const [payments, customers, trafficResult] = await Promise.all([
+          fetchAllRows('payments'), fetchAllRows('customers'),
+          supabase.from('router_telemetry_history').select('router_id,bucket_start,cpu_percent,memory_percent,rx_kbps,tx_kbps,connected_clients').gte('bucket_start', new Date(Date.now() - 30 * 86400000).toISOString()).order('bucket_start', { ascending: true }).limit(3000)
+        ]);
+        if (trafficResult.error) throw trafficResult.error;
+        const months = [];
+        const now = new Date();
+        for (let back = 11; back >= 0; back--) {
+          const d = new Date(now.getFullYear(), now.getMonth() - back, 1);
+          const key = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+          const label = d.toLocaleDateString('bn-BD', { month: 'short', year: '2-digit' });
+          const approved = payments.filter(p => p.status === 'APPROVED' && String(p.approved_at || p.created_at || '').slice(0,7) === key);
+          const newCustomers = customers.filter(c => String(c.created_at || '').slice(0,7) === key);
+          months.push({ key, label, revenue: approved.reduce((sum,p) => sum + Number(p.price || 0), 0), approvedPayments: approved.length, newCustomers: newCustomers.length });
+        }
+        return json(res, 200, { success: true, months, totals: {
+          payments: payments.length, customers: customers.length,
+          approvedRevenue: payments.filter(p => p.status === 'APPROVED').reduce((sum,p) => sum + Number(p.price || 0), 0)
+        }, traffic: trafficResult.data || [], note: 'Router telemetry history: 15-minute snapshots, retained in the database until manually pruned.' });
       }
       return json(res, 404, { success: false, message: 'Admin API পাওয়া যায়নি' });
     }
@@ -993,5 +1065,6 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log(`Helmet Gallery V2 listening on ${PORT}`);
-  if (TELEGRAM_BOT_TOKEN) pollTelegram();
+  if (TELEGRAM_BOT_TOKEN && TELEGRAM_POLLING_ENABLED) pollTelegram();
+  else if (TELEGRAM_BOT_TOKEN) console.log('Telegram sending enabled; long polling disabled (set TELEGRAM_POLLING_ENABLED=true on one instance only).');
 });
