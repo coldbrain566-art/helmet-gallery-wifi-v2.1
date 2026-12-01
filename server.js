@@ -458,8 +458,11 @@ const server = http.createServer(async (req, res) => {
         return json(res, 503, { success: false, message: 'OPENNDS_FAS_KEY is not configured' });
       const nds = parseFasPayload(url.searchParams.get('fas'));
       const mac = String(nds?.clientmac || '').trim().toLowerCase();
-      const routerId = String(nds?.router_id || '').trim();
       const gatewayName = String(nds?.gatewayname || '').trim();
+      // Level 4 does not include fas_custom_parameters_list. Recover the
+      // router identity from the configured gatewayname suffix instead.
+      const routerIdFromGateway = gatewayName.match(/(?:^|\s)(HG-[A-F0-9]{12})(?:$|\s)/i)?.[1] || '';
+      const routerId = String(nds?.router_id || routerIdFromGateway).trim().toUpperCase();
       const hid = String(nds?.hid || '').trim();
       if (!nds || !/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(mac) || !/^HG-[A-F0-9]{12}$/.test(routerId) || !gatewayName || !/^[a-f0-9]{64}$/i.test(hid))
         return json(res, 400, { success: false, message: 'Invalid OpenNDS FAS request' });
