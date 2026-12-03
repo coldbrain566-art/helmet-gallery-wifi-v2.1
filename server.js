@@ -579,6 +579,18 @@ const server = http.createServer(async (req, res) => {
       if (inserted.error) throw inserted.error;
       return json(res, 200, { success: true, message: 'Cloud approval accepted. Internet access is being enabled.', sessionMinutes });
     }
+    // Verify that the router-supplied FAS key exactly matches the server secret.
+    // The key is checked in memory only and is never returned or stored.
+    if (req.method === 'POST' && p === '/api/router/v1/fas-key-check') {
+      const router = await authenticateRouter(req);
+      if (!router) return json(res, 401, { success: false, message: 'Router authentication failed' });
+      const body = await readBody(req, 4 * 1024);
+      const supplied = String(body.fasKey || '');
+      const configured = String(OPENNDS_FAS_KEY || '');
+      const matches = configured.length >= 32 && safeEqual(supplied, configured);
+      return json(res, 200, { success: true, fasKeyMatch: matches, routerId: router.router_id });
+    }
+
     // Router connector API: per-router bearer key; no Supabase credentials on device.
     if (req.method === 'POST' && p === '/api/router/v1/heartbeat') {
       const router = await authenticateRouter(req);
