@@ -412,6 +412,19 @@ function verifyFasTicket(ticket) {
     return p;
   } catch { return null; }
 }
+function requireDeviceTicket(ticketValue, deviceId, res) {
+  const claims = verifyFasTicket(ticketValue);
+  const normalizedDeviceId = String(deviceId || '').trim().toUpperCase();
+  if (!claims || !normalizedDeviceId || claims.deviceId !== normalizedDeviceId) {
+    json(res, 401, { success: false, message: 'Device session expired or invalid. Wi-Fi reconnect করুন।' });
+    return false;
+  }
+  return true;
+}
+function requireDeviceRequest(req, deviceId, res) {
+  const match = String(req.headers.authorization || '').match(/^Bearer ([A-Za-z0-9_.-]{40,4096})$/);
+  return requireDeviceTicket(match ? match[1] : '', deviceId, res);
+}
 function fasAuthList(rows) {
   return ['*', ...rows.map(r => encodeURIComponent(r.auth_line))].join(' ');
 }
@@ -673,11 +686,14 @@ const server = http.createServer(async (req, res) => {
     // Public customer portal APIs
     if (req.method === 'GET' && p === '/api/init') {
       const deviceId = String(url.searchParams.get('deviceId') || '').trim();
+      const authMatch = String(req.headers.authorization || '').match(/^Bearer ([A-Za-z0-9_.-]{40,4096})$/);
+      const deviceTicket = authMatch ? verifyFasTicket(authMatch[1]) : null;
+      const deviceAuthorized = !!deviceTicket && deviceTicket.deviceId === deviceId.toUpperCase();
       const pkgRes = await supabase.from('packages').select('*').eq('is_active', true).order('price', { ascending: true });
       if (pkgRes.error) throw pkgRes.error;
       const packages = pkgRes.data?.length ? pkgRes.data : fallbackPackages;
       let customer = null, latestPayment = null, activeVoucher = null;
-      if (deviceId) {
+      if (deviceId && deviceAuthorized) {
         const custRes = await supabase.from('customers').select('*').eq('device_id', deviceId).maybeSingle();
         if (custRes.error) throw custRes.error;
         customer = formatCustomer(custRes.data);
@@ -698,6 +714,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/payment/request') {
       const body = await readBody(req);
       const deviceId = String(body.deviceId || '').trim();
+      if (!requireDeviceTicket(body.fasTicket, deviceId, res)) return;
       const packageId = String(body.packageId || '').trim();
       const transactionId = String(body.transactionId || '').trim().toUpperCase();
       if (!deviceId || !packageId || !transactionId) return json(res, 400, { success: false, message: 'deviceId, package এবং Transaction ID দিন' });
@@ -741,8 +758,10 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && p === '/api/payment/status') {
       const paymentId = String(url.searchParams.get('paymentId') || '').trim();
+      const deviceId = String(url.searchParams.get('deviceId') || '').trim();
+      if (!requireDeviceRequest(req, deviceId, res)) return;
       if (!paymentId) return json(res, 400, { success: false, message: 'paymentId প্রয়োজন' });
-      const pay = await supabase.from('payments').select('*').eq('payment_id', paymentId).maybeSingle();
+      const pay = await supabase.from('payments').select('*').eq('payment_id', paymentId).eq('device_id', deviceId).maybeSingle();
       if (pay.error) throw pay.error;
       if (!pay.data) return json(res, 404, { success: false, message: 'Payment পাওয়া যায়নি' });
       const v = pay.data.status === 'APPROVED'
@@ -756,6 +775,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const code = String(body.voucherCode || '').trim().toUpperCase();
       const deviceId = String(body.deviceId || '').trim();
+      if (!requireDeviceTicket(body.fasTicket, deviceId, res)) return;
       if (!code || !deviceId) return json(res, 400, { success: false, message: 'ভাউচার কোড ও deviceId দিন' });
       const found = await supabase.from('vouchers').select('*').eq('voucher_code', code).maybeSingle();
       if (found.error) throw found.error;
@@ -789,6 +809,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/voucher/register-activate') {
       const body = await readBody(req);
       const deviceId = String(body.deviceId || '').trim();
+      if (!requireDeviceTicket(body.fasTicket, deviceId, res)) return;
       const code = String(body.voucherCode || '').trim().toUpperCase();
       const name = String(body.name || '').trim();
       const phone = String(body.phone || '').trim();
@@ -823,6 +844,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/chat/send') {
       const body = await readBody(req);
       const deviceId = String(body.deviceId || '').trim();
+      if (!requireDeviceTicket(body.fasTicket, deviceId, res)) return;
       const message = String(body.message || '').trim().slice(0, 2000);
       if (!deviceId || !message) return json(res, 400, { success: false, message: 'মেসেজ লিখুন' });
       const saved = await supabase.from('chat_messages').insert({ device_id: deviceId, sender: 'CUSTOMER', message }).select().single();
@@ -835,6 +857,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && p === '/api/chat/messages') {
       const deviceId = String(url.searchParams.get('deviceId') || '').trim();
+      if (!requireDeviceRequest(req, deviceId, res)) return;
       const result = await supabase.from('chat_messages').select('*').eq('device_id', deviceId).order('created_at', { ascending: true }).limit(100);
       if (result.error) throw result.error;
       return json(res, 200, { success: true, messages: result.data || [] });
