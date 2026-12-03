@@ -505,7 +505,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === 'GET' && p === '/health') {
-      return json(res, 200, { success: true, service: 'helmet-gallery-v2', fasAuthmonPost: true, time: new Date().toISOString() });
+      return json(res, 200, { success: true, service: 'helmet-gallery-v2', fasAuthmonPost: true, fasKeyConfigured: !!OPENNDS_FAS_KEY && OPENNDS_FAS_KEY.length >= 32, time: new Date().toISOString() });
     }
 
     // Remote openNDS FAS (secure level 4 / HTTPS + Authmon).
