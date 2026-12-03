@@ -415,44 +415,88 @@ function verifyFasTicket(ticket) {
 function fasAuthList(rows) {
   return ['*', ...rows.map(r => encodeURIComponent(r.auth_line))].join(' ');
 }
-async function handleFasAuthmon(url, res) {
-  const action = String(url.searchParams.get('auth_get') || '');
-  const gatewayHash = String(url.searchParams.get('gatewayhash') || '');
-  if (!/^[a-f0-9]{64}$/i.test(gatewayHash)) return res.end('');
+function decodeAuthmonPayload(value) {
+  const encoded = String(value || '');
+  if (!encoded) return '';
+  return Buffer.from(encoded, 'base64').toString('utf8');
+}
+async function readAuthmonRequest(req) {
+  if (req.method === 'GET') {
+    const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    return {
+      action: String(u.searchParams.get('auth_get') || ''),
+      gatewayHash: String(u.searchParams.get('gatewayhash') || ''),
+      payload: String(u.searchParams.get('payload') || '')
+    };
+  }
+  const raw = await new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', chunk => {
+      body += chunk;
+      if (Buffer.byteLength(body) > 16 * 1024) {
+        reject(new Error('Authmon request too large'));
+        req.destroy();
+      }
+    });
+    req.on('end', () => resolve(body));
+    req.on('error', reject);
+  });
+  const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (contentType !== 'application/x-www-form-urlencoded') throw new Error('Unsupported Authmon content type');
+  const form = new URLSearchParams(raw);
+  return {
+    action: String(form.get('auth_get') || ''),
+    gatewayHash: String(form.get('gatewayhash') || ''),
+    payload: String(form.get('payload') || '')
+  };
+}
+async function handleFasAuthmon(params, res) {
+  const action = params.action;
+  const gatewayHash = params.gatewayHash.toLowerCase();
+  const payload = decodeAuthmonPayload(params.payload);
+  if (!/^[a-f0-9]{64}$/.test(gatewayHash)) return res.end('');
   if (action === 'deauthed' || action === 'custom') return res.end('ack');
+
   if (action === 'clear') {
     const d = await supabase.from('router_fas_auth_queue').delete().eq('gateway_hash', gatewayHash);
     if (d.error) throw d.error;
     return res.end('ack');
   }
-  if (action === 'view') {
-    const payload = String(url.searchParams.get('payload') || '');
-    let ack = '';
-    try { ack = Buffer.from(payload, 'base64').toString('utf8'); } catch {}
-    if (ack && ack !== 'none') {
-      const accepted = ack.split(/\r?\n/).map(x => x.replace(/^\*\s*/, '').trim()).filter(Boolean);
-      for (const item of accepted) {
-        let line = item;
-        try { line = decodeURIComponent(item); } catch {}
-        const rhid = line.split(/\s+/)[0];
-        if (/^[a-f0-9]{64}$/i.test(rhid)) {
-          const d = await supabase.from('router_fas_auth_queue').delete().eq('gateway_hash', gatewayHash).eq('rhid', rhid);
-          if (d.error) throw d.error;
-        }
-      }
-      return res.end('ack');
+  if (action !== 'view' && action !== 'list') return res.end('');
+
+  if (action === 'view' && payload && payload !== 'none') {
+    // Authmon acknowledges RHIDs after attempting ndsctl auth.
+    // Delete only acknowledged RHIDs; never clear the entire gateway queue here.
+    const acknowledged = [...new Set(payload.split(/[\\s,]+/)
+      .map(value => value.trim())
+      .filter(value => /^[a-f0-9]{64}$/i.test(value)))];
+    if (acknowledged.length) {
+      const d = await supabase.from('router_fas_auth_queue').delete()
+        .eq('gateway_hash', gatewayHash).in('rhid', acknowledged);
+      if (d.error) throw d.error;
     }
-  } else if (action !== 'list') {
-    return res.end('');
+    return res.end('ack');
   }
-  const q = await supabase.from('router_fas_auth_queue').select('rhid,auth_line').eq('gateway_hash', gatewayHash).order('created_at', { ascending: true }).limit(100);
+
+  const q = await supabase.from('router_fas_auth_queue')
+    .select('rhid,auth_line')
+    .eq('gateway_hash', gatewayHash)
+    .order('created_at', { ascending: true })
+    .limit(100);
   if (q.error) throw q.error;
-  const result = fasAuthList(q.data || []);
-  if (action === 'list' && q.data?.length) {
-    const d = await supabase.from('router_fas_auth_queue').delete().eq('gateway_hash', gatewayHash);
-    if (d.error) throw d.error;
+  const rows = q.data || [];
+  const response = fasAuthList(rows);
+
+  if (action === 'list' && rows.length) {
+    // Legacy list consumes only the rows included in this response.
+    const ids = rows.map(row => row.rhid).filter(value => /^[a-f0-9]{64}$/i.test(String(value)));
+    if (ids.length) {
+      const d = await supabase.from('router_fas_auth_queue').delete()
+        .eq('gateway_hash', gatewayHash).in('rhid', ids);
+      if (d.error) throw d.error;
+    }
   }
-  return res.end(result);
+  return res.end(response);
 }
 
 const server = http.createServer(async (req, res) => {
@@ -461,14 +505,15 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === 'GET' && p === '/health') {
-      return json(res, 200, { success: true, service: 'helmet-gallery-v2', time: new Date().toISOString() });
+      return json(res, 200, { success: true, service: 'helmet-gallery-v2', fasAuthmonPost: true, time: new Date().toISOString() });
     }
 
     // Remote openNDS FAS (secure level 4 / HTTPS + Authmon).
-    if (req.method === 'GET' && p === '/nds/fas-hid-https') {
-      if (url.searchParams.has('auth_get')) {
+    if ((req.method === 'GET' || req.method === 'POST') && p === '/nds/fas-hid-https') {
+      if (req.method === 'POST' || url.searchParams.has('auth_get')) {
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
-        return await handleFasAuthmon(url, res);
+        const authmon = await readAuthmonRequest(req);
+        return await handleFasAuthmon(authmon, res);
       }
       if (!OPENNDS_FAS_KEY || OPENNDS_FAS_KEY.length < 32)
         return json(res, 503, { success: false, message: 'OPENNDS_FAS_KEY is not configured' });
