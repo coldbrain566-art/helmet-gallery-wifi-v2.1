@@ -467,7 +467,7 @@ async function handleFasAuthmon(params, res) {
   if (action === 'view' && payload && payload !== 'none') {
     // Authmon acknowledges RHIDs after attempting ndsctl auth.
     // Delete only acknowledged RHIDs; never clear the entire gateway queue here.
-    const acknowledged = [...new Set(payload.split(/[\\s,]+/)
+    const acknowledged = [...new Set(payload.split(/[\s,]+/)
       .map(value => value.trim())
       .filter(value => /^[a-f0-9]{64}$/i.test(value)))];
     if (acknowledged.length) {
