@@ -511,8 +511,8 @@ const server = http.createServer(async (req, res) => {
     // Remote openNDS FAS (secure level 4 / HTTPS + Authmon).
     if ((req.method === 'GET' || req.method === 'POST') && p === '/nds/fas-hid-https') {
       if (req.method === 'POST' || url.searchParams.has('auth_get')) {
-        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
         const authmon = await readAuthmonRequest(req);
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
         return await handleFasAuthmon(authmon, res);
       }
       if (!OPENNDS_FAS_KEY || OPENNDS_FAS_KEY.length < 32)
